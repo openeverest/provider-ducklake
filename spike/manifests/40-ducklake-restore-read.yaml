@@ -1,0 +1,78 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ducklake-restore-read-sql
+  namespace: ducklake-spike
+data:
+  restore-read.sql: |
+    INSTALL httpfs;
+    INSTALL postgres;
+    INSTALL ducklake;
+    LOAD httpfs;
+    LOAD postgres;
+    LOAD ducklake;
+
+    CREATE SECRET restored_catalog_secret (
+      TYPE postgres,
+      HOST 'catalog-rw',
+      PORT 5432,
+      DATABASE 'lakehouse_restore',
+      USER 'lakehouse',
+      PASSWORD getenv('PGPASSWORD')
+    );
+    CREATE SECRET storage_secret (
+      TYPE s3,
+      KEY_ID 'ducklake',
+      SECRET 'ducklake-spike-secret',
+      ENDPOINT 'seaweedfs:8333',
+      URL_STYLE 'path',
+      USE_SSL false
+    );
+    ATTACH 'ducklake:postgres:' AS restored (
+      META_SECRET 'restored_catalog_secret',
+      READ_ONLY
+    );
+    SELECT count(*) AS event_count, sum(event_id) AS event_id_sum
+    FROM restored.main.events;
+    SELECT snapshot_id, schema_version, changes
+    FROM ducklake_snapshots('restored');
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ducklake-restore-read
+  namespace: ducklake-spike
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: duckdb
+          image: duckdb/duckdb:1.5.6
+          command:
+            - duckdb
+            - -bail
+            - -f
+            - /sql/restore-read.sql
+          env:
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-app
+                  key: password
+          volumeMounts:
+            - name: sql
+              mountPath: /sql
+              readOnly: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+      volumes:
+        - name: sql
+          configMap:
+            name: ducklake-restore-read-sql

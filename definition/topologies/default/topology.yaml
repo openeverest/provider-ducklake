@@ -1,0 +1,30 @@
+# Default topology definition.
+# One lakehouse is durable state; compute is intentionally separate.
+config:
+  components:
+    lakehouse:
+      defaults: {}
+      supportedFields:
+        properties:
+          version: {}
+          image: {}
+
+ui:
+  sections:
+    basicInfo:
+      label: "Lakehouse"
+      description: "Choose the DuckDB compatibility version for this lakehouse."
+      components:
+        version:
+          uiType: select
+          path: spec.version
+          fieldParams:
+            label: "Lakehouse version"
+            optionsPath: spec.versions
+            optionsPathConfig:
+              labelPath: "name"
+              valuePath: "name"
+          validation:
+            required: true
+  sectionsOrder:
+    - basicInfo

@@ -1,0 +1,75 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: provider-lake-read
+  namespace: ducklake-spike
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: duckdb
+          image: duckdb/duckdb:1.5.6
+          command:
+            - duckdb
+            - -bail
+            - -c
+            - |
+              INSTALL httpfs;
+              INSTALL postgres;
+              INSTALL ducklake;
+              LOAD httpfs;
+              LOAD postgres;
+              LOAD ducklake;
+              CREATE SECRET catalog_secret (
+                TYPE postgres,
+                HOST getenv('CATALOG_HOST'),
+                PORT (getenv('CATALOG_PORT'))::INTEGER,
+                DATABASE getenv('CATALOG_DATABASE'),
+                USER getenv('CATALOG_USERNAME'),
+                PASSWORD getenv('CATALOG_PASSWORD')
+              );
+              CREATE SECRET storage_secret (
+                TYPE s3,
+                KEY_ID getenv('S3_ACCESS_KEY_ID'),
+                SECRET getenv('S3_SECRET_ACCESS_KEY'),
+                REGION getenv('S3_REGION'),
+                ENDPOINT getenv('S3_ENDPOINT'),
+                URL_STYLE CASE WHEN (getenv('S3_PATH_STYLE'))::BOOLEAN THEN 'path' ELSE 'vhost' END,
+                USE_SSL (getenv('S3_USE_SSL'))::BOOLEAN
+              );
+              ATTACH 'ducklake:postgres:' AS lake (
+                DATA_PATH getenv('DATA_PATH'),
+                META_SECRET 'catalog_secret',
+                METADATA_SCHEMA getenv('METADATA_SCHEMA'),
+                READ_ONLY
+              );
+              SELECT snapshot_id, schema_version
+              FROM ducklake_snapshots('lake');
+          env:
+            - name: CATALOG_HOST
+              valueFrom: {secretKeyRef: {name: provider-lake-conn, key: catalogHost}}
+            - name: CATALOG_PORT
+              valueFrom: {secretKeyRef: {name: provider-lake-conn, key: catalogPort}}
+            - name: CATALOG_DATABASE
+              valueFrom: {secretKeyRef: {name: provider-lake-conn, key: catalogDatabase}}
+            - name: CATALOG_USERNAME
+              valueFrom: {secretKeyRef: {name: provider-lake-conn, key: catalogUsername}}
+            - name: CATALOG_PASSWORD
+              valueFrom: {secretKeyRef: {name: provider-lake-conn, key: catalogPassword}}
+            - name: METADATA_SCHEMA
+              valueFrom: {secretKeyRef: {name: provider-lake-conn, key: metadataSchema}}
+            - name: DATA_PATH
+              valueFrom: {secretKeyRef: {name: provider-lake-conn, key: dataPath}}
+            - name: S3_ENDPOINT
+              valueFrom: {secretKeyRef: {name: provider-lake-conn, key: storageEndpoint}}
+            - name: S3_REGION
+              valueFrom: {secretKeyRef: {name: provider-lake-conn, key: storageRegion}}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom: {secretKeyRef: {name: provider-lake-conn, key: storageAccessKeyId}}
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: provider-lake-conn, key: storageSecretAccess}}
+            - name: S3_USE_SSL
+              valueFrom: {secretKeyRef: {name: provider-lake-conn, key: storageUseSSL}}
+            - name: S3_PATH_STYLE
+              valueFrom: {secretKeyRef: {name: provider-lake-conn, key: storagePathStyle}}

@@ -1,0 +1,102 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ducklake-smoke-sql
+  namespace: ducklake-spike
+data:
+  smoke.sql: |
+    INSTALL httpfs;
+    INSTALL postgres;
+    INSTALL ducklake;
+    LOAD httpfs;
+    LOAD postgres;
+    LOAD ducklake;
+
+    CREATE SECRET catalog_secret (
+      TYPE postgres,
+      HOST 'catalog-rw',
+      PORT 5432,
+      DATABASE 'lakehouse',
+      USER 'lakehouse',
+      PASSWORD getenv('PGPASSWORD')
+    );
+
+    CREATE SECRET storage_secret (
+      TYPE s3,
+      KEY_ID 'ducklake',
+      SECRET 'ducklake-spike-secret',
+      ENDPOINT 'seaweedfs:8333',
+      URL_STYLE 'path',
+      USE_SSL false
+    );
+
+    ATTACH 'ducklake:postgres:' AS lake (
+      DATA_PATH 's3://lakehouse/events/',
+      META_SECRET 'catalog_secret',
+      DATA_INLINING_ROW_LIMIT 0
+    );
+
+    USE lake;
+    CREATE SCHEMA IF NOT EXISTS main;
+    CREATE TABLE IF NOT EXISTS events (
+      event_id BIGINT,
+      event_name VARCHAR,
+      event_time TIMESTAMP
+    );
+    INSERT INTO events VALUES
+      (1, 'catalog-created', now()),
+      (2, 'parquet-written', now());
+    INSERT INTO events
+    SELECT
+      1000 + i,
+      'bulk-' || i,
+      now()
+    FROM range(10000) t(i);
+
+    SELECT count(*) AS event_count, sum(event_id) AS event_id_sum
+    FROM events;
+    SELECT snapshot_id, schema_version, changes
+    FROM ducklake_snapshots('lake');
+    SELECT table_name, file_count, file_size_bytes
+    FROM ducklake_table_info('lake');
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ducklake-smoke
+  namespace: ducklake-spike
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: duckdb
+          image: duckdb/duckdb:1.5.6
+          command:
+            - duckdb
+            - -bail
+            - -echo
+            - -f
+            - /sql/smoke.sql
+          env:
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-app
+                  key: password
+          volumeMounts:
+            - name: sql
+              mountPath: /sql
+              readOnly: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+      volumes:
+        - name: sql
+          configMap:
+            name: ducklake-smoke-sql

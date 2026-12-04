@@ -1,0 +1,82 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ducklake-concurrency-sql
+  namespace: ducklake-spike
+data:
+  concurrent-write.sql: |
+    INSTALL httpfs;
+    INSTALL postgres;
+    INSTALL ducklake;
+    LOAD httpfs;
+    LOAD postgres;
+    LOAD ducklake;
+
+    CREATE SECRET catalog_secret (
+      TYPE postgres,
+      HOST 'catalog-rw',
+      PORT 5432,
+      DATABASE 'lakehouse',
+      USER 'lakehouse',
+      PASSWORD getenv('PGPASSWORD')
+    );
+    CREATE SECRET storage_secret (
+      TYPE s3,
+      KEY_ID 'ducklake',
+      SECRET 'ducklake-spike-secret',
+      ENDPOINT 'seaweedfs:8333',
+      URL_STYLE 'path',
+      USE_SSL false
+    );
+    ATTACH 'ducklake:postgres:' AS lake (
+      META_SECRET 'catalog_secret',
+      DATA_INLINING_ROW_LIMIT 0
+    );
+    INSERT INTO lake.main.events
+    SELECT 100000 + i, getenv('HOSTNAME'), now()
+    FROM range(1000) t(i);
+    SELECT getenv('HOSTNAME') AS writer, count(*) AS committed_rows
+    FROM lake.main.events
+    WHERE event_name = getenv('HOSTNAME');
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ducklake-concurrency
+  namespace: ducklake-spike
+spec:
+  parallelism: 4
+  completions: 4
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: duckdb
+          image: duckdb/duckdb:1.5.6
+          command:
+            - duckdb
+            - -bail
+            - -f
+            - /sql/concurrent-write.sql
+          env:
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-app
+                  key: password
+          volumeMounts:
+            - name: sql
+              mountPath: /sql
+              readOnly: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+      volumes:
+        - name: sql
+          configMap:
+            name: ducklake-concurrency-sql
