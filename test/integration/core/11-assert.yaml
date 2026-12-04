@@ -9,12 +9,6 @@ spec:
       containers:
         - name: initialize
           image: duckdb/duckdb:1.5.6
-          env:
-            - name: DATA_PATH
-              valueFrom:
-                secretKeyRef:
-                  name: test-instance-ducklake-runtime
-                  key: dataPath
 ---
 apiVersion: v1
 kind: Secret

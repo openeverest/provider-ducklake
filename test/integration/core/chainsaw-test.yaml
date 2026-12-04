@@ -49,8 +49,9 @@ spec:
       try:
         - script:
             content: |
+              now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
               kubectl patch job/test-instance-initialize -n "$NAMESPACE" --subresource status --type=merge \
-                -p '{"status":{"conditions":[{"type":"Complete","status":"True"}]}}'
+                -p "{\"status\":{\"completionTime\":\"$now\",\"active\":0,\"ready\":0,\"succeeded\":1,\"conditions\":[{\"type\":\"SuccessCriteriaMet\",\"status\":\"True\",\"lastTransitionTime\":\"$now\"},{\"type\":\"Complete\",\"status\":\"True\",\"lastTransitionTime\":\"$now\"}]}}"
         - assert:
             file: 12-assert.yaml
 
