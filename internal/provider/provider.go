@@ -1,11 +1,17 @@
 package provider
 
 import (
+	"context"
+
+	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
@@ -19,26 +25,40 @@ var _ controller.ProviderInterface = (*Provider)(nil)
 // separate plugin so it can scale, stop, and evolve independently.
 type Provider struct {
 	controller.BaseProvider
+	references referenceIndex
 }
 
 // New creates the DuckLake provider.
 func New() *Provider {
-	return &Provider{
-		BaseProvider: controller.BaseProvider{
-			ProviderName: common.ProviderName,
-			SchemeFuncs: []func(*runtime.Scheme) error{
-				corev1.AddToScheme,
-				batchv1.AddToScheme,
-				cnpgv1.AddToScheme,
-			},
-			WatchConfigs: []controller.WatchConfig{
-				controller.WatchOwned(&cnpgv1.DatabaseRole{}),
-				controller.WatchOwned(&cnpgv1.Database{}),
-				controller.WatchOwned(&corev1.Secret{}),
-				controller.WatchOwned(&batchv1.Job{}),
-			},
+	p := &Provider{}
+	p.BaseProvider = controller.BaseProvider{
+		ProviderName: common.ProviderName,
+		SchemeFuncs: []func(*runtime.Scheme) error{
+			corev1.AddToScheme,
+			batchv1.AddToScheme,
+			cnpgv1.AddToScheme,
+			backupv1alpha1.AddToScheme,
+		},
+		WatchConfigs: []controller.WatchConfig{
+			controller.WatchOwned(&cnpgv1.DatabaseRole{}),
+			controller.WatchOwned(&cnpgv1.Database{}),
+			controller.WatchOwned(&corev1.Secret{}),
+			controller.WatchOwned(&batchv1.Job{}),
+			controller.WatchExternal(
+				&cnpgv1.Cluster{},
+				handler.EnqueueRequestsFromMapFunc(p.enqueueReferencedCluster),
+			),
+			controller.WatchExternal(
+				&backupv1alpha1.BackupStorage{},
+				handler.EnqueueRequestsFromMapFunc(p.enqueueReferencedStorage),
+			),
+			controller.WatchExternal(
+				&corev1.Secret{},
+				handler.EnqueueRequestsFromMapFunc(p.enqueueReferencedSecret),
+			),
 		},
 	}
+	return p
 }
 
 // Sync provisions the catalog database and role, then runs one pinned DuckDB
@@ -51,6 +71,7 @@ func (p *Provider) Sync(c *controller.Context) error {
 	if err != nil {
 		return err
 	}
+	p.references.remember(c, desired)
 	if err := ensureCatalogResources(c, desired); err != nil {
 		return err
 	}
@@ -101,6 +122,18 @@ func (p *Provider) Status(c *controller.Context) (controller.Status, error) {
 // objects are retained deliberately because deleting a prefix is destructive
 // and cannot be safely coordinated across restored catalog versions.
 func (p *Provider) Cleanup(c *controller.Context) error {
-	_ = c
+	p.references.forget(c)
 	return nil
+}
+
+func (p *Provider) enqueueReferencedCluster(_ context.Context, obj client.Object) []reconcile.Request {
+	return p.references.requestsForCluster(objectKey(obj))
+}
+
+func (p *Provider) enqueueReferencedStorage(_ context.Context, obj client.Object) []reconcile.Request {
+	return p.references.requestsForStorage(objectKey(obj))
+}
+
+func (p *Provider) enqueueReferencedSecret(_ context.Context, obj client.Object) []reconcile.Request {
+	return p.references.requestsForSecret(objectKey(obj))
 }

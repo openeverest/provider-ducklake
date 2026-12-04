@@ -1,15 +1,20 @@
 package provider
 
 import (
+	"sort"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
 	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
 	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
+	"github.com/openeverest/provider-ducklake/definition"
 )
 
 func TestValidate(t *testing.T) {
@@ -119,6 +124,68 @@ func TestConnectionDetailsPublishesDuckLakeContract(t *testing.T) {
 		t.Fatalf("dataPath = %q", details.AdditionalProperties["dataPath"])
 	}
 }
+
+func TestReferenceIndexMapsOnlyAffectedInstances(t *testing.T) {
+	t.Parallel()
+
+	p := New()
+	analytics := instanceWithParameters(`{"catalog":{"cluster":"catalog-a"},"storage":{"name":"lake-a"}}`)
+	analytics.Name = "analytics"
+	analytics.Namespace = "team-a"
+	warehouse := instanceWithParameters(`{"catalog":{"cluster":"catalog-b"},"storage":{"name":"lake-b"}}`)
+	warehouse.Name = "warehouse"
+	warehouse.Namespace = "team-a"
+
+	analyticsContext := controller.NewContext(t.Context(), nil, analytics, "ducklake")
+	warehouseContext := controller.NewContext(t.Context(), nil, warehouse, "ducklake")
+	var analyticsParams, warehouseParams definition.Parameters
+	if err := analyticsContext.DecodeParameters(&analyticsParams); err != nil {
+		t.Fatal(err)
+	}
+	if err := warehouseContext.DecodeParameters(&warehouseParams); err != nil {
+		t.Fatal(err)
+	}
+	p.references.rememberParameters(analyticsContext, &analyticsParams, "lake-a-credentials")
+	p.references.rememberParameters(warehouseContext, &warehouseParams, "lake-b-credentials")
+
+	assertRequests := func(requests []controllerRequest, want ...string) {
+		t.Helper()
+		names := make([]string, 0, len(requests))
+		for _, request := range requests {
+			names = append(names, request.Name)
+		}
+		sort.Strings(names)
+		sort.Strings(want)
+		if len(names) != len(want) {
+			t.Fatalf("request names = %v, want %v", names, want)
+		}
+		for i := range want {
+			if names[i] != want[i] {
+				t.Fatalf("request names = %v, want %v", names, want)
+			}
+		}
+	}
+
+	assertRequests(p.enqueueReferencedCluster(t.Context(), &cnpgv1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "catalog-a", Namespace: "team-a"},
+	}), "analytics")
+	assertRequests(p.enqueueReferencedStorage(t.Context(), &backupv1alpha1.BackupStorage{
+		ObjectMeta: metav1.ObjectMeta{Name: "lake-b", Namespace: "team-a"},
+	}), "warehouse")
+	assertRequests(p.enqueueReferencedSecret(t.Context(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "lake-a-credentials", Namespace: "team-a"},
+	}), "analytics")
+	assertRequests(p.enqueueReferencedStorage(t.Context(), &backupv1alpha1.BackupStorage{
+		ObjectMeta: metav1.ObjectMeta{Name: "unrelated", Namespace: "team-a"},
+	}))
+
+	p.references.forget(analyticsContext)
+	assertRequests(p.enqueueReferencedSecret(t.Context(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "lake-a-credentials", Namespace: "team-a"},
+	}))
+}
+
+type controllerRequest = reconcile.Request
 
 func instanceWithParameters(raw string) *corev1alpha1.Instance {
 	return &corev1alpha1.Instance{

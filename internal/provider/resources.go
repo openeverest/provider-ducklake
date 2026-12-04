@@ -33,6 +33,7 @@ type desiredLake struct {
 	storageRegion    string
 	storageAccessKey string
 	storageSecretKey string
+	storageSecretRef string
 	storageBucket    string
 	storageSSL       bool
 	storagePathStyle bool
@@ -113,6 +114,7 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 		storageRegion:    s3.Region,
 		storageAccessKey: credentials.AccessKeyID,
 		storageSecretKey: credentials.SecretAccessKey,
+		storageSecretRef: storage.Spec.Authentication.CredentialsSecretRef.Name,
 		storageBucket:    storage.Spec.Location.ObjectStore.Bucket,
 		storageSSL:       endpoint.Secure,
 		storagePathStyle: s3.ForcePathStyle,
