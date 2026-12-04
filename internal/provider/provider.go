@@ -96,8 +96,12 @@ func (p *Provider) Sync(c *controller.Context) error {
 // Status reports readiness from the initialization Job and publishes the
 // provider-independent connection contract consumed by compute and ETL.
 func (p *Provider) Status(c *controller.Context) (controller.Status, error) {
+	desired, err := resolveDesired(c)
+	if err != nil {
+		return controller.Status{}, err
+	}
 	job := &batchv1.Job{}
-	if err := c.Get(job, initializationJobName(c.Name())); err != nil {
+	if err := c.Get(job, initializationJobName(c.Name(), desired)); err != nil {
 		if apierrors.IsNotFound(err) {
 			return controller.Progressing("waiting for DuckLake initialization"), nil
 		}

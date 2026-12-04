@@ -49,8 +49,12 @@ spec:
       try:
         - script:
             content: |
-              kubectl patch job/test-instance-initialize -n "$NAMESPACE" --subresource status --type=merge \
-                -p '{"status":{"conditions":[{"type":"Complete","status":"True"}]}}'
+              job=$(kubectl get jobs -n "$NAMESPACE" \
+                -l ducklake.openeverest.io/initialization=true,app.kubernetes.io/instance=test-instance \
+                -o jsonpath='{.items[0].metadata.name}')
+              now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+              kubectl patch "job/$job" -n "$NAMESPACE" --subresource status --type=merge \
+                -p "{\"status\":{\"completionTime\":\"$now\",\"active\":0,\"ready\":0,\"succeeded\":1,\"conditions\":[{\"type\":\"SuccessCriteriaMet\",\"status\":\"True\",\"lastTransitionTime\":\"$now\"},{\"type\":\"Complete\",\"status\":\"True\",\"lastTransitionTime\":\"$now\"}]}}"
         - assert:
             file: 12-assert.yaml
 
@@ -60,26 +64,73 @@ spec:
             content: |
               role_uid=$(kubectl get databaserole test-instance-catalog-role -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')
               database_uid=$(kubectl get database test-instance-catalog -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')
-              job_uid=$(kubectl get job test-instance-initialize -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')
+              job_uid=$(kubectl get jobs -n "$NAMESPACE" \
+                -l ducklake.openeverest.io/initialization=true,app.kubernetes.io/instance=test-instance \
+                -o jsonpath='{.items[0].metadata.uid}')
               password=$(kubectl get secret test-instance-catalog-password -n "$NAMESPACE" -o jsonpath='{.data.password}')
               kubectl annotate instance test-instance -n "$NAMESPACE" reconciliation-probe=stable --overwrite
               sleep 5
               test "$role_uid" = "$(kubectl get databaserole test-instance-catalog-role -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')"
               test "$database_uid" = "$(kubectl get database test-instance-catalog -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')"
-              test "$job_uid" = "$(kubectl get job test-instance-initialize -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')"
+              test "$job_uid" = "$(kubectl get jobs -n "$NAMESPACE" \
+                -l ducklake.openeverest.io/initialization=true,app.kubernetes.io/instance=test-instance \
+                -o jsonpath='{.items[0].metadata.uid}')"
+              test "$password" = "$(kubectl get secret test-instance-catalog-password -n "$NAMESPACE" -o jsonpath='{.data.password}')"
               test "$password" = "$(kubectl get secret test-instance-catalog-password -n "$NAMESPACE" -o jsonpath='{.data.password}')"
 
     - name: provider-restart-is-stable
       try:
         - script:
             content: |
-              job_uid=$(kubectl get job test-instance-initialize -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')
+              job_uid=$(kubectl get jobs -n "$NAMESPACE" \
+                -l ducklake.openeverest.io/initialization=true,app.kubernetes.io/instance=test-instance \
+                -o jsonpath='{.items[0].metadata.uid}')
               password=$(kubectl get secret test-instance-catalog-password -n "$NAMESPACE" -o jsonpath='{.data.password}')
               kubectl rollout restart deployment/provider-ducklake -n provider-system
               kubectl rollout status deployment/provider-ducklake -n provider-system --timeout=90s
               sleep 5
-              test "$job_uid" = "$(kubectl get job test-instance-initialize -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')"
-              test "$password" = "$(kubectl get secret test-instance-catalog-password -n "$NAMESPACE" -o jsonpath='{.data.password}')"
+              test "$job_uid" = "$(kubectl get jobs -n "$NAMESPACE" \
+                -l ducklake.openeverest.io/initialization=true,app.kubernetes.io/instance=test-instance \
+                -o jsonpath='{.items[0].metadata.uid}')"
+
+    - name: upgrade-and-rollback-initialization
+      try:
+        - script:
+            content: |
+              original_job=$(kubectl get jobs -n "$NAMESPACE" \
+                -l ducklake.openeverest.io/initialization=true,app.kubernetes.io/instance=test-instance \
+                -o jsonpath='{.items[0].metadata.name}')
+              original_revision=$(kubectl get "job/$original_job" -n "$NAMESPACE" \
+                -o go-template='{{ index .metadata.labels "ducklake.openeverest.io/revision" }}')
+              kubectl patch instance/test-instance -n "$NAMESPACE" --type=merge \
+                -p '{"spec":{"components":{"lakehouse":{"image":"duckdb/duckdb:1.5.6-upgrade-test"}}}}'
+              for _ in $(seq 1 30); do
+                count=$(kubectl get jobs -n "$NAMESPACE" \
+                  -l ducklake.openeverest.io/initialization=true,app.kubernetes.io/instance=test-instance \
+                  -o json | jq '.items | length')
+                [ "$count" = 2 ] && break
+                sleep 1
+              done
+              test "$count" = 2
+              current_job=$(kubectl get jobs -n "$NAMESPACE" \
+                -l ducklake.openeverest.io/initialization=true,app.kubernetes.io/instance=test-instance \
+                -o json | jq -r '.items | sort_by(.metadata.creationTimestamp) | last.metadata.name')
+              test "$current_job" != "$original_job"
+              now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+              kubectl patch "job/$current_job" -n "$NAMESPACE" --subresource status --type=merge \
+                -p "{\"status\":{\"completionTime\":\"$now\",\"active\":0,\"ready\":0,\"succeeded\":1,\"conditions\":[{\"type\":\"SuccessCriteriaMet\",\"status\":\"True\",\"lastTransitionTime\":\"$now\"},{\"type\":\"Complete\",\"status\":\"True\",\"lastTransitionTime\":\"$now\"}]}}"
+              kubectl patch instance/test-instance -n "$NAMESPACE" --type=json \
+                -p '[{"op":"remove","path":"/spec/components/lakehouse/image"}]'
+              sleep 5
+              revision=$(kubectl get secret test-instance-ducklake-runtime -n "$NAMESPACE" \
+                -o jsonpath='{.data.initializationRevision}' | base64 --decode)
+              test "$revision" = "$original_revision"
+              count=$(kubectl get jobs -n "$NAMESPACE" \
+                -l ducklake.openeverest.io/initialization=true,app.kubernetes.io/instance=test-instance \
+                -o json | jq '.items | length')
+              test "$count" = 2
+        - assert:
+            file: 12-assert.yaml
 
     - name: external-credential-change
       try:
@@ -90,18 +141,26 @@ spec:
         - assert:
             file: 13-assert.yaml
 
-    - name: rejected-reference-surfaces-condition
+    - name: catalog-credential-change
       try:
         - script:
             content: |
-              kubectl patch backupstorage/lake-data -n "$NAMESPACE" --subresource status --type=merge \
-                -p '{"status":{"conditions":[{"type":"Accepted","status":"False","reason":"Rejected","message":"storage temporarily rejected","lastTransitionTime":"2026-01-01T00:00:00Z"}]}}'
+              kubectl patch secret/test-instance-catalog-password -n "$NAMESPACE" --type=merge \
+                -p '{"stringData":{"password":"rotated-catalog-password"}}'
+        - assert:
+            file: 16-assert.yaml
+
+    - name: rejected-reference-surfaces-condition
+      try:
+        - delete:
+            ref:
+              apiVersion: v1
+              kind: Secret
+              name: lake-data-credentials
         - assert:
             file: 14-assert.yaml
-        - script:
-            content: |
-              kubectl patch backupstorage/lake-data -n "$NAMESPACE" --subresource status --type=merge \
-                -p '{"status":{"conditions":[{"type":"Accepted","status":"True","reason":"Accepted","message":"storage accepted","lastTransitionTime":"2026-01-01T00:00:00Z"}]}}'
+        - apply:
+            file: 17-storage-credentials.yaml
         - assert:
             file: 15-assert.yaml
 
