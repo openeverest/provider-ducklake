@@ -83,8 +83,35 @@ spec:
 Use `catalog.cluster` when integrating directly with CloudNativePG. Database,
 role, schema, and prefix names can be overridden.
 
+The optional `storage.backend` identifies a concrete backend when a
+`BackupStorage` reports the generic S3 implementation `other` (for example,
+`seaweedfs`). For named S3 implementations such as `aws` or `minio`, the value
+is derived and an explicit value must match.
+
 See [examples/](examples/) and the generated contract in
 [definition/](definition/).
+
+## Object storage capabilities
+
+The provider records conservative, explicit capabilities in the connection
+contract. `unknown` means the provider has not certified that guarantee and
+must not be interpreted as supported. `verified` means a repeatable lifecycle
+probe exists in this repository.
+
+| Backend | Basic lifecycle | Prefix isolation | Versioning / delete markers | Scoped credentials | Recovery |
+| --- | --- | --- | --- | --- | --- |
+| AWS S3 | unknown | unknown | unknown | unknown | unknown |
+| MinIO | unknown | unknown | unknown | unknown | unknown |
+| Ceph | unknown | unknown | unknown | unknown | unknown |
+| GCS S3 interoperability | unknown | unknown | unknown | unknown | unknown |
+| SeaweedFS | verified | verified | unknown | unknown | unknown |
+| Generic `other` | unknown | unknown | unknown | unknown | unknown |
+
+Only capability-marked operations are promised. In particular, `verified`
+basic lifecycle or prefix isolation does **not** imply versioning, credential
+scoping, or point-in-time recovery. The Batch 1 conformance suite expands this
+matrix; an unsupported or unverified capability must remain explicit rather
+than falling back silently.
 
 ## Version and rotation behavior
 

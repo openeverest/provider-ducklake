@@ -50,4 +50,5 @@ spec:
       cluster: catalog
     storage:
       name: lake-data
+      backend: seaweedfs
     prefix: provider-lake

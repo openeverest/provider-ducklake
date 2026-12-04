@@ -51,4 +51,10 @@ type CatalogReference struct {
 type StorageReference struct {
 	// Name is the BackupStorage in the Instance namespace.
 	Name string `json:"name"`
+
+	// Backend identifies the concrete S3-compatible implementation when the
+	// BackupStorage class reports implementation=other. It must not contradict
+	// a concrete implementation reported by the BackupStorage.
+	// +optional
+	Backend string `json:"backend,omitempty"`
 }

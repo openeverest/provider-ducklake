@@ -31,4 +31,11 @@ var optionalConnectionContractKeys = []string{
 	"catalogReachable",
 	"storageReachable",
 	"healthObservedAt",
+	"storageBackend",
+	"storageBasicOperations",
+	"storagePrefixIsolation",
+	"storageVersioning",
+	"storageDeleteMarkers",
+	"storageScopedCredentials",
+	"storageRecovery",
 }

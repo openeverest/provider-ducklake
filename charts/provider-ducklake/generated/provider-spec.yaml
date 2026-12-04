@@ -58,6 +58,12 @@ spec:
         storage:
           description: Storage identifies the BackupStorage that stores DuckLake Parquet files.
           properties:
+            backend:
+              description: |-
+                Backend identifies the concrete S3-compatible implementation when the
+                BackupStorage class reports implementation=other. It must not contradict
+                a concrete implementation reported by the BackupStorage.
+              type: string
             name:
               description: Name is the BackupStorage in the Instance namespace.
               type: string

@@ -37,6 +37,7 @@ type desiredLake struct {
 	storageBucket    string
 	storageSSL       bool
 	storagePathStyle bool
+	storageBackend   storageCapabilities
 }
 
 func resolveDesired(c *controller.Context) (*desiredLake, error) {
@@ -83,6 +84,10 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 	}
 	storagePrefix := strings.Trim(storage.Spec.Location.ObjectStore.Prefix, "/")
 	objectPrefix := path.Join(storagePrefix, prefix)
+	backend, err := resolveStorageBackend(params.Storage.Backend, s3)
+	if err != nil {
+		return nil, fmt.Errorf("validate BackupStorage %q backend: %w", params.Storage.Name, err)
+	}
 
 	component := c.Instance().Spec.Components[common.ComponentLakehouse]
 	spec, err := c.ProviderSpec()
@@ -118,6 +123,7 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 		storageBucket:    storage.Spec.Location.ObjectStore.Bucket,
 		storageSSL:       endpoint.Secure,
 		storagePathStyle: s3.ForcePathStyle,
+		storageBackend:   backend,
 	}, nil
 }
 
@@ -231,7 +237,15 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 		"storageSecretAccess":    []byte(desired.storageSecretKey),
 		"storageUseSSL":          []byte(fmt.Sprint(desired.storageSSL)),
 		"storagePathStyle":       []byte(fmt.Sprint(desired.storagePathStyle)),
-		"duckdbVersion":          []byte(desired.ducklakeVersion),
+		"storageBackend":         []byte(desired.storageBackend.Name),
+		"storageBasicOperations": []byte(desired.storageBackend.BasicOperations.String()),
+		"storagePrefixIsolation": []byte(desired.storageBackend.PrefixIsolation.String()),
+		"storageVersioning":      []byte(desired.storageBackend.Versioning.String()),
+		"storageDeleteMarkers":   []byte(desired.storageBackend.DeleteMarkers.String()),
+		"storageScopedCredentials": []byte(
+			desired.storageBackend.ScopedCredentials.String()),
+		"storageRecovery": []byte(desired.storageBackend.Recovery.String()),
+		"duckdbVersion":   []byte(desired.ducklakeVersion),
 	}
 	secret := &corev1.Secret{
 		ObjectMeta: c.ObjectMeta(runtimeSecretName(c.Name())),
