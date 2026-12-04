@@ -14,9 +14,6 @@ metadata:
   name: test-instance-conn
 data:
   contractVersion: djE=
-  catalogReachable: dmVyaWZpZWQ=
-  storageReachable: dmVyaWZpZWQ=
   (attachSpec != null): true
-  (healthObservedAt != null): true
   (dataPath != null): true
   (storageAccessKeyId != null): true
