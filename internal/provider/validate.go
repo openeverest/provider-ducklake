@@ -52,6 +52,18 @@ func (p *Provider) Validate(in controller.ValidationInput) controller.Validation
 			[]string{backendAWS, backendMinIO, backendCeph, backendGCS, backendSeaweedFS, backendOther},
 		))
 	}
+	if params.Storage.CredentialClass != "" && !validStorageCredentialClass(storageCredentialClass(params.Storage.CredentialClass)) {
+		errs = append(errs, field.NotSupported(
+			parametersPath.Child("storage", "credentialClass"),
+			params.Storage.CredentialClass,
+			[]string{
+				string(storageCredentialBootstrap),
+				string(storageCredentialReadOnly),
+				string(storageCredentialReadWrite),
+				string(storageCredentialMaintenance),
+			},
+		))
+	}
 	validatePostgresIdentifier(params.MetadataSchema, catalogPath.Child("metadataSchema"), errsAppend(&errs))
 	validatePostgresIdentifier(params.Catalog.Database, catalogPath.Child("database"), errsAppend(&errs))
 	validatePostgresIdentifier(params.Catalog.Role, catalogPath.Child("role"), errsAppend(&errs))
@@ -79,6 +91,11 @@ func (p *Provider) Validate(in controller.ValidationInput) controller.Validation
 			}
 			if old.Storage.Backend != params.Storage.Backend {
 				errs = append(errs, field.Forbidden(immutablePath.Child("storage", "backend"), "storage backend is immutable"))
+			}
+			if old.Storage.CredentialClass != params.Storage.CredentialClass {
+				errs = append(errs, field.Forbidden(
+					immutablePath.Child("storage", "credentialClass"),
+					"storage credential class is immutable"))
 			}
 			if old.MetadataSchema != params.MetadataSchema {
 				errs = append(errs, field.Forbidden(immutablePath.Child("metadataSchema"), "metadata schema is immutable"))

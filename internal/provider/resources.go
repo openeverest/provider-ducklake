@@ -38,6 +38,7 @@ type desiredLake struct {
 	storageSSL       bool
 	storagePathStyle bool
 	storageBackend   storageCapabilities
+	credentialClass  storageCredentialClass
 }
 
 func resolveDesired(c *controller.Context) (*desiredLake, error) {
@@ -88,6 +89,11 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 	if err != nil {
 		return nil, fmt.Errorf("validate BackupStorage %q backend: %w", params.Storage.Name, err)
 	}
+	credentialClass, err := resolveStorageCredentialClass(
+		params.Storage.CredentialClass, backend.ScopedCredentials)
+	if err != nil {
+		return nil, fmt.Errorf("validate BackupStorage %q credentials: %w", params.Storage.Name, err)
+	}
 
 	component := c.Instance().Spec.Components[common.ComponentLakehouse]
 	spec, err := c.ProviderSpec()
@@ -124,6 +130,7 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 		storageSSL:       endpoint.Secure,
 		storagePathStyle: s3.ForcePathStyle,
 		storageBackend:   backend,
+		credentialClass:  credentialClass,
 	}, nil
 }
 
@@ -244,8 +251,9 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 		"storageDeleteMarkers":   []byte(desired.storageBackend.DeleteMarkers.String()),
 		"storageScopedCredentials": []byte(
 			desired.storageBackend.ScopedCredentials.String()),
-		"storageRecovery": []byte(desired.storageBackend.Recovery.String()),
-		"duckdbVersion":   []byte(desired.ducklakeVersion),
+		"storageCredentialClass": []byte(desired.credentialClass),
+		"storageRecovery":        []byte(desired.storageBackend.Recovery.String()),
+		"duckdbVersion":          []byte(desired.ducklakeVersion),
 	}
 	secret := &corev1.Secret{
 		ObjectMeta: c.ObjectMeta(runtimeSecretName(c.Name())),

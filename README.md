@@ -88,6 +88,13 @@ The optional `storage.backend` identifies a concrete backend when a
 `seaweedfs`). For named S3 implementations such as `aws` or `minio`, the value
 is derived and an explicit value must match.
 
+`storage.credentialClass` selects `bootstrap`, `read-only`, `read-write`, or
+`maintenance`. The default is `bootstrap`, which accurately represents the
+referenced BackupStorage credential and does not claim narrower privileges.
+Non-bootstrap classes are rejected until the concrete backend has verified
+scoped-credential issuance; the provider never silently publishes a broader
+credential for a narrower request.
+
 See [examples/](examples/) and the generated contract in
 [definition/](definition/).
 

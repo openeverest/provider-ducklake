@@ -19,6 +19,7 @@ data:
   storageBackend: b3RoZXI=
   storageBasicOperations: dW5rbm93bg==
   storagePrefixIsolation: dW5rbm93bg==
+  storageCredentialClass: Ym9vdHN0cmFw
   (attachSpec != null): true
   (healthObservedAt != null): true
   (dataPath != null): true
