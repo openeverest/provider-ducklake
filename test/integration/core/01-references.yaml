@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: lake-data-credentials
+stringData:
+  AWS_ACCESS_KEY_ID: test-access-key
+  AWS_SECRET_ACCESS_KEY: test-secret-key
+---
+apiVersion: backup.openeverest.io/v1alpha1
+kind: BackupStorage
+metadata:
+  name: lake-data
+spec:
+  backupStorageClassRef:
+    name: s3
+  location:
+    objectStore:
+      bucket: lakehouse
+      prefix: integration
+  parameters:
+    region: us-east-1
+    endpointURL: http://minio.invalid
+    forcePathStyle: true
+    implementation: other
+  authentication:
+    mode: AccessKey
+    credentialsSecretRef:
+      name: lake-data-credentials
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: catalog
+spec:
+  instances: 1
+  storage:
+    size: 1Gi

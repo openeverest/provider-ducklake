@@ -1,15 +1,21 @@
 package provider
 
 import (
+	"sort"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
 	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
 	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
+	"github.com/openeverest/provider-ducklake/definition"
 )
 
 func TestValidate(t *testing.T) {
@@ -92,15 +98,25 @@ func TestConnectionDetailsPublishesDuckLakeContract(t *testing.T) {
 			Namespace: "team-a",
 		},
 		Data: map[string][]byte{
-			"attachSpec":         []byte("ATTACH 'ducklake:postgres:' AS lake"),
-			"catalogHost":        []byte("catalog-rw.team-a.svc"),
-			"catalogPort":        []byte("5432"),
-			"catalogUsername":    []byte("ducklake_analytics"),
-			"catalogPassword":    []byte("password"),
-			"metadataSchema":     []byte("ducklake_analytics"),
-			"dataPath":           []byte("s3://lakehouse/analytics/"),
-			"duckdbVersion":      []byte("1.5.6"),
-			"storageAccessKeyId": []byte("access"),
+			"contractVersion":     []byte(connectionContractVersion),
+			"attachSpec":          []byte("ATTACH 'ducklake:postgres:' AS lake"),
+			"catalogHost":         []byte("catalog-rw.team-a.svc"),
+			"catalogPort":         []byte("5432"),
+			"catalogDatabase":     []byte("ducklake_analytics"),
+			"catalogUsername":     []byte("ducklake_analytics"),
+			"catalogPassword":     []byte("password"),
+			"metadataSchema":      []byte("ducklake_analytics"),
+			"dataPath":            []byte("s3://lakehouse/analytics/"),
+			"storageEndpoint":     []byte("s3.example.test"),
+			"storageRegion":       []byte("us-east-1"),
+			"storageBucket":       []byte("lakehouse"),
+			"storagePrefix":       []byte("analytics"),
+			"storageAccessKeyId":  []byte("access"),
+			"storageSecretAccess": []byte("secret"),
+			"storageUseSSL":       []byte("true"),
+			"storagePathStyle":    []byte("true"),
+			"duckdbVersion":       []byte("1.5.6"),
+			"internalOnly":        []byte("do-not-publish"),
 		},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()
@@ -118,7 +134,166 @@ func TestConnectionDetailsPublishesDuckLakeContract(t *testing.T) {
 	if details.AdditionalProperties["dataPath"] != "s3://lakehouse/analytics/" {
 		t.Fatalf("dataPath = %q", details.AdditionalProperties["dataPath"])
 	}
+	if details.AdditionalProperties["contractVersion"] != connectionContractVersion {
+		t.Fatalf("contractVersion = %q", details.AdditionalProperties["contractVersion"])
+	}
+	if _, exists := details.AdditionalProperties["internalOnly"]; exists {
+		t.Fatal("internal runtime Secret key leaked into the connection contract")
+	}
 }
+
+func TestConnectionDetailsRejectsIncompleteContract(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      runtimeSecretName("analytics"),
+			Namespace: "team-a",
+		},
+		Data: map[string][]byte{"contractVersion": []byte(connectionContractVersion)},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()
+	ctx := controller.NewContext(t.Context(), cl, &corev1alpha1.Instance{
+		ObjectMeta: metav1.ObjectMeta{Name: "analytics", Namespace: "team-a"},
+	}, "ducklake")
+
+	_, err := connectionDetails(ctx)
+	if err == nil {
+		t.Fatal("expected incomplete contract to fail")
+	}
+}
+
+func TestSQLStringLiteralEscapesAttachPaths(t *testing.T) {
+	t.Parallel()
+
+	got := sqlStringLiteral("s3://bucket/team's-lake/")
+	want := "'s3://bucket/team''s-lake/'"
+	if got != want {
+		t.Fatalf("sqlStringLiteral() = %q, want %q", got, want)
+	}
+}
+
+func TestInitializationRevisionSeparatesImmutableJobInputs(t *testing.T) {
+	t.Parallel()
+
+	base := desiredLake{
+		image:           "duckdb/duckdb:1.5.6",
+		ducklakeVersion: "1.5.6",
+		cluster:         "catalog",
+		database:        "ducklake_test",
+		role:            "ducklake_role_test",
+		metadataSchema:  "ducklake_test",
+		dataPath:        "s3://lakehouse/test/",
+	}
+	changed := base
+	changed.image = "duckdb/duckdb:1.5.7"
+	changed.ducklakeVersion = "1.5.7"
+
+	baseName := initializationJobName("test-instance", &base)
+	changedName := initializationJobName("test-instance", &changed)
+	if baseName == changedName {
+		t.Fatalf("different immutable revisions use the same Job name %q", baseName)
+	}
+	credentialRotation := base
+	credentialRotation.storageAccessKey = "rotated"
+	credentialRotation.storageSecretKey = "rotated"
+	if got := initializationJobName("test-instance", &credentialRotation); got != baseName {
+		t.Fatalf("credential rotation changed Job revision: got %q, want %q", got, baseName)
+	}
+	if len(baseName) > 63 {
+		t.Fatalf("initialization Job name exceeds DNS label limit: %q", baseName)
+	}
+}
+
+func TestObserveInstanceHealthMetrics(t *testing.T) {
+	t.Parallel()
+
+	instance := instanceWithParameters(`{"catalog":{"cluster":"catalog"},"storage":{"name":"lake"}}`)
+	instance.Name = "metrics-test"
+	instance.Namespace = "team-a"
+	ctx := controller.NewContext(t.Context(), nil, instance, "ducklake")
+	desired := &desiredLake{image: "duckdb/duckdb:1.5.6", ducklakeVersion: "1.5.6"}
+
+	observeInstance(ctx, desired, true, 1234)
+	metrics := getProviderMetrics()
+	if got := testutil.ToFloat64(metrics.initialized.WithLabelValues("team-a", "metrics-test")); got != 1 {
+		t.Fatalf("initialized metric = %v, want 1", got)
+	}
+	if got := testutil.ToFloat64(metrics.lastVerified.WithLabelValues("team-a", "metrics-test")); got != 1234 {
+		t.Fatalf("last verified metric = %v, want 1234", got)
+	}
+
+	observeInstance(ctx, desired, false, 0)
+	if got := testutil.ToFloat64(metrics.available.WithLabelValues("team-a", "metrics-test")); got != 0 {
+		t.Fatalf("available metric = %v, want 0", got)
+	}
+	forgetInstanceMetrics(ctx)
+}
+
+func TestReferenceIndexMapsOnlyAffectedInstances(t *testing.T) {
+	t.Parallel()
+
+	p := New()
+	analytics := instanceWithParameters(`{"catalog":{"cluster":"catalog-a"},"storage":{"name":"lake-a"}}`)
+	analytics.Name = "analytics"
+	analytics.Namespace = "team-a"
+	warehouse := instanceWithParameters(`{"catalog":{"cluster":"catalog-b"},"storage":{"name":"lake-b"}}`)
+	warehouse.Name = "warehouse"
+	warehouse.Namespace = "team-a"
+
+	analyticsContext := controller.NewContext(t.Context(), nil, analytics, "ducklake")
+	warehouseContext := controller.NewContext(t.Context(), nil, warehouse, "ducklake")
+	var analyticsParams, warehouseParams definition.Parameters
+	if err := analyticsContext.DecodeParameters(&analyticsParams); err != nil {
+		t.Fatal(err)
+	}
+	if err := warehouseContext.DecodeParameters(&warehouseParams); err != nil {
+		t.Fatal(err)
+	}
+	p.references.rememberParameters(analyticsContext, &analyticsParams, "lake-a-credentials")
+	p.references.rememberParameters(warehouseContext, &warehouseParams, "lake-b-credentials")
+
+	assertRequests := func(requests []controllerRequest, want ...string) {
+		t.Helper()
+		names := make([]string, 0, len(requests))
+		for _, request := range requests {
+			names = append(names, request.Name)
+		}
+		sort.Strings(names)
+		sort.Strings(want)
+		if len(names) != len(want) {
+			t.Fatalf("request names = %v, want %v", names, want)
+		}
+		for i := range want {
+			if names[i] != want[i] {
+				t.Fatalf("request names = %v, want %v", names, want)
+			}
+		}
+	}
+
+	assertRequests(p.enqueueReferencedCluster(t.Context(), &cnpgv1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "catalog-a", Namespace: "team-a"},
+	}), "analytics")
+	assertRequests(p.enqueueReferencedStorage(t.Context(), &backupv1alpha1.BackupStorage{
+		ObjectMeta: metav1.ObjectMeta{Name: "lake-b", Namespace: "team-a"},
+	}), "warehouse")
+	assertRequests(p.enqueueReferencedSecret(t.Context(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "lake-a-credentials", Namespace: "team-a"},
+	}), "analytics")
+	assertRequests(p.enqueueReferencedStorage(t.Context(), &backupv1alpha1.BackupStorage{
+		ObjectMeta: metav1.ObjectMeta{Name: "unrelated", Namespace: "team-a"},
+	}))
+
+	p.references.forget(analyticsContext)
+	assertRequests(p.enqueueReferencedSecret(t.Context(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "lake-a-credentials", Namespace: "team-a"},
+	}))
+}
+
+type controllerRequest = reconcile.Request
 
 func instanceWithParameters(raw string) *corev1alpha1.Instance {
 	return &corev1alpha1.Instance{

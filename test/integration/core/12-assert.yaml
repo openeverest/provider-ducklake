@@ -1,0 +1,22 @@
+apiVersion: core.openeverest.io/v1alpha1
+kind: Instance
+metadata:
+  name: test-instance
+status:
+  phase: Provisioned
+  connectionSecretRef:
+    name: test-instance-conn
+  (conditions[?type == 'Ready'].status | [0]): "True"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: test-instance-conn
+data:
+  contractVersion: djE=
+  catalogReachable: dmVyaWZpZWQ=
+  storageReachable: dmVyaWZpZWQ=
+  (attachSpec != null): true
+  (healthObservedAt != null): true
+  (dataPath != null): true
+  (storageAccessKeyId != null): true

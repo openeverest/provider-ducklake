@@ -86,6 +86,28 @@ role, schema, and prefix names can be overridden.
 See [examples/](examples/) and the generated contract in
 [definition/](definition/).
 
+## Version and rotation behavior
+
+The provider treats its initialization Job as an immutable compatibility
+record. Its name includes a revision of the DuckDB image, selected component
+version, catalog/data identity, initialization SQL, and connection-contract
+version. A supported bundle upgrade creates a new Job without mutating or
+deleting the completed Job. Rolling back to an already initialized compatible
+bundle reuses that revision.
+
+Catalog and object-store credential changes do not create or rerun an
+initialization Job. Reconciliation updates the internal runtime Secret and the
+versioned consumer contract while preserving the database password Secret and
+catalog resources. Unsupported provider version bundles are rejected by the
+OpenEverest version catalog before provider mutation.
+
+`definition/versions.yaml` is the supported DuckDB/DuckLake compatibility
+matrix. Component image overrides are an explicit advanced bypass and are not
+covered by that matrix. Clients should reload the connection Secret after a
+credential rotation: the provider updates all material atomically in
+Kubernetes, but it cannot keep a retired catalog password or object credential
+valid in an external system.
+
 ## Connection contract
 
 After the initialization Job completes, `.status.connectionSecretRef` points
@@ -93,6 +115,7 @@ to a Secret containing:
 
 - `type=ducklake`
 - `host`, `port`, `username`, `password`
+- `contractVersion=v1`
 - `attachSpec`
 - catalog database/schema values
 - S3 endpoint, region, bucket, prefix, and credentials
@@ -100,6 +123,38 @@ to a Secret containing:
 
 This Secret is the boundary consumed by query and ETL plugins. Plugins should
 not infer catalog or storage resources from their own configuration.
+
+### Version 1 contract
+
+The provider publishes a fixed allowlist from its internal runtime Secret.
+Adding an internal key therefore cannot silently add another consumer-facing
+credential. Required keys are:
+
+| Keys | Sensitivity |
+| --- | --- |
+| `contractVersion`, `attachSpec` | non-sensitive |
+| `catalogHost`, `catalogPort`, `catalogDatabase`, `catalogUsername`, `metadataSchema` | non-sensitive |
+| `catalogPassword` | sensitive |
+| `dataPath`, `storageEndpoint`, `storageBucket`, `storagePrefix`, `storageUseSSL`, `storagePathStyle` | non-sensitive |
+| `storageAccessKeyId`, `storageSecretAccess` | sensitive |
+| `duckdbVersion` | non-sensitive |
+
+`storageRegion` and `initializationRevision` are optional. Contract additions
+are backward-compatible; renames and removals require a new major contract
+version. Consumers should mount only the keys they need and never log the
+connection Secret.
+
+After initialization, the provider also publishes `catalogReachable` and
+`storageReachable` as `verified`, plus `healthObservedAt`. These fields have
+snapshot semantics: the completed Job proved both paths for that revision at
+the timestamp shown. They are not continuous network probes.
+
+The canonical `attachSpec` is a complete DuckDB statement with SQL-escaped
+data paths. Consumers are still responsible for creating the referenced
+catalog and S3 DuckDB Secrets from the supplied credentials before executing
+it. The current `v1` contract contains the `BackupStorage` access key because
+that is the only credential-capability primitive available today; scoped
+consumer credentials are tracked separately from this contract.
 
 ## Scope
 
@@ -110,6 +165,12 @@ Included now:
 - S3-compatible `BackupStorage` integration;
 - one-time DuckLake initialization;
 - typed connection output and finalizer/owner cleanup.
+
+The provider metrics endpoint exposes initialization, availability, active
+revision, DuckDB version, and last-verification freshness as Prometheus
+gauges. Expensive table/file inventory scans remain deliberately out of the
+reconcile path; the published health snapshot is created only by a completed
+initialization Job.
 
 Intentionally deferred:
 

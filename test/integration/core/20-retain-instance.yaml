@@ -1,0 +1,20 @@
+apiVersion: core.openeverest.io/v1alpha1
+kind: Instance
+metadata:
+  name: retained-instance
+spec:
+  providerRef:
+    name: ducklake
+  version: 1.0.0
+  topology:
+    type: default
+  parameters:
+    catalog:
+      cluster: catalog
+    storage:
+      name: lake-data
+    retainData: true
+  components:
+    lakehouse:
+      type: ducklake
+      version: 1.5.6

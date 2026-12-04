@@ -5,11 +5,9 @@ using [chainsaw](https://kyverno.github.io/chainsaw/). They apply OpenEverest
 `Instance` CRs, assert on the operator-native resources the provider produces,
 and verify status propagation back to the `Instance`.
 
-This directory is a **skeleton**: the `core/` suite ships with a single step
-that verifies the provider deployment is running, plus commented-out sample
-steps showing how to test the full Instance lifecycle. Flesh it out as you
-implement your provider. For a complete, real-world example see the
-[provider-percona-server-mongodb test suites](https://github.com/openeverest/provider-percona-server-mongodb/tree/main/test/integration).
+The `core/` suite exercises the full provider translation and status lifecycle
+through the OpenEverest controller. CNPG readiness is simulated because its
+operator is intentionally not started in the integration cluster.
 
 ## Layout
 

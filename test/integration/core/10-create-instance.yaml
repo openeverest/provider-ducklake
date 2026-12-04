@@ -1,4 +1,3 @@
-# Sample Instance for the create-instance step.
 apiVersion: core.openeverest.io/v1alpha1
 kind: Instance
 metadata:
@@ -14,6 +13,7 @@ spec:
       cluster: catalog
     storage:
       name: lake-data
+    retainData: false
   components:
     lakehouse:
       type: ducklake

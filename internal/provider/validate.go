@@ -5,9 +5,12 @@ import (
 	"regexp"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
 	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
 
 	"github.com/openeverest/provider-ducklake/definition"
@@ -101,16 +104,63 @@ func sameCatalog(a, b definition.CatalogReference) bool {
 // ValidateReferences proves the catalog and S3 storage can be resolved before
 // the controller creates any CNPG or Job resources.
 func (p *Provider) ValidateReferences(c *controller.Context) (field.ErrorList, error) {
+	var params definition.Parameters
+	if err := c.DecodeParameters(&params); err != nil {
+		return field.ErrorList{
+			field.Invalid(field.NewPath("spec", "parameters"), nil, err.Error()),
+		}, nil
+	}
+	p.references.rememberParameters(c, &params, "")
+
 	desired, err := resolveDesired(c)
 	if err != nil {
 		return field.ErrorList{
 			field.Invalid(field.NewPath("spec", "parameters"), nil, err.Error()),
 		}, nil
 	}
+	storage, err := c.BackupStorage(params.Storage.Name)
+	if err != nil {
+		return field.ErrorList{
+			field.NotFound(field.NewPath("spec", "parameters", "storage", "name"), params.Storage.Name),
+		}, nil
+	}
+	p.references.rememberParameters(c, &params, storage.Spec.Authentication.CredentialsSecretRef.Name)
+	if !storage.DeletionTimestamp.IsZero() {
+		return field.ErrorList{
+			field.Invalid(field.NewPath("spec", "parameters", "storage", "name"), params.Storage.Name,
+				"referenced BackupStorage is deleting"),
+		}, nil
+	}
+	if condition := meta.FindStatusCondition(storage.Status.Conditions, backupv1alpha1.BackupStorageConditionAccepted); condition != nil &&
+		condition.Status == metav1.ConditionFalse {
+		return field.ErrorList{
+			field.Invalid(field.NewPath("spec", "parameters", "storage", "name"), params.Storage.Name,
+				"referenced BackupStorage was rejected: "+condition.Message),
+		}, nil
+	}
+
 	cluster := &cnpgv1.Cluster{}
 	if err := c.Get(cluster, desired.cluster); err != nil {
 		return field.ErrorList{
 			field.NotFound(field.NewPath("spec", "parameters", "catalog"), desired.cluster),
+		}, nil
+	}
+	if !cluster.DeletionTimestamp.IsZero() {
+		return field.ErrorList{
+			field.Invalid(field.NewPath("spec", "parameters", "catalog"), desired.cluster, "referenced catalog cluster is deleting"),
+		}, nil
+	}
+	if condition := meta.FindStatusCondition(cluster.Status.Conditions, string(cnpgv1.ConditionClusterReady)); condition != nil &&
+		condition.Status == metav1.ConditionFalse {
+		return field.ErrorList{
+			field.Invalid(field.NewPath("spec", "parameters", "catalog"), desired.cluster,
+				"referenced catalog cluster is not ready: "+condition.Message),
+		}, nil
+	}
+	if cluster.Status.Phase != "" && cluster.Status.Phase != cnpgv1.PhaseHealthy {
+		return field.ErrorList{
+			field.Invalid(field.NewPath("spec", "parameters", "catalog"), desired.cluster,
+				"referenced catalog cluster is unavailable: "+cluster.Status.Phase),
 		}, nil
 	}
 	return nil, nil

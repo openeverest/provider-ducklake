@@ -33,6 +33,7 @@ type desiredLake struct {
 	storageRegion    string
 	storageAccessKey string
 	storageSecretKey string
+	storageSecretRef string
 	storageBucket    string
 	storageSSL       bool
 	storagePathStyle bool
@@ -113,6 +114,7 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 		storageRegion:    s3.Region,
 		storageAccessKey: credentials.AccessKeyID,
 		storageSecretKey: credentials.SecretAccessKey,
+		storageSecretRef: storage.Spec.Authentication.CredentialsSecretRef.Name,
 		storageBucket:    storage.Spec.Location.ObjectStore.Bucket,
 		storageSSL:       endpoint.Secure,
 		storagePathStyle: s3.ForcePathStyle,
@@ -206,28 +208,30 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 	}
 
 	attachSpec := fmt.Sprintf(
-		"ATTACH 'ducklake:postgres:' AS lake (DATA_PATH '%s', META_SECRET 'catalog_secret', METADATA_SCHEMA '%s', DATA_INLINING_ROW_LIMIT 0)",
-		desired.dataPath,
+		"ATTACH 'ducklake:postgres:' AS lake (DATA_PATH %s, META_SECRET 'catalog_secret', METADATA_SCHEMA '%s', DATA_INLINING_ROW_LIMIT 0)",
+		sqlStringLiteral(desired.dataPath),
 		desired.metadataSchema,
 	)
 	data := map[string][]byte{
-		"attachSpec":          []byte(attachSpec),
-		"catalogHost":         []byte(catalogHost(desired.cluster, c.Namespace())),
-		"catalogPort":         []byte("5432"),
-		"catalogDatabase":     []byte(desired.database),
-		"catalogUsername":     []byte(desired.role),
-		"catalogPassword":     []byte(password),
-		"metadataSchema":      []byte(desired.metadataSchema),
-		"dataPath":            []byte(desired.dataPath),
-		"storageEndpoint":     []byte(desired.storageEndpoint),
-		"storageRegion":       []byte(desired.storageRegion),
-		"storageBucket":       []byte(desired.storageBucket),
-		"storagePrefix":       []byte(desired.prefix),
-		"storageAccessKeyId":  []byte(desired.storageAccessKey),
-		"storageSecretAccess": []byte(desired.storageSecretKey),
-		"storageUseSSL":       []byte(fmt.Sprint(desired.storageSSL)),
-		"storagePathStyle":    []byte(fmt.Sprint(desired.storagePathStyle)),
-		"duckdbVersion":       []byte(desired.ducklakeVersion),
+		"contractVersion":        []byte(connectionContractVersion),
+		"initializationRevision": []byte(initializationRevision(desired)),
+		"attachSpec":             []byte(attachSpec),
+		"catalogHost":            []byte(catalogHost(desired.cluster, c.Namespace())),
+		"catalogPort":            []byte("5432"),
+		"catalogDatabase":        []byte(desired.database),
+		"catalogUsername":        []byte(desired.role),
+		"catalogPassword":        []byte(password),
+		"metadataSchema":         []byte(desired.metadataSchema),
+		"dataPath":               []byte(desired.dataPath),
+		"storageEndpoint":        []byte(desired.storageEndpoint),
+		"storageRegion":          []byte(desired.storageRegion),
+		"storageBucket":          []byte(desired.storageBucket),
+		"storagePrefix":          []byte(desired.prefix),
+		"storageAccessKeyId":     []byte(desired.storageAccessKey),
+		"storageSecretAccess":    []byte(desired.storageSecretKey),
+		"storageUseSSL":          []byte(fmt.Sprint(desired.storageSSL)),
+		"storagePathStyle":       []byte(fmt.Sprint(desired.storagePathStyle)),
+		"duckdbVersion":          []byte(desired.ducklakeVersion),
 	}
 	secret := &corev1.Secret{
 		ObjectMeta: c.ObjectMeta(runtimeSecretName(c.Name())),
@@ -243,8 +247,9 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
 	secretName := runtimeSecretName(c.Name())
 	backoff := int32(3)
+	revision := initializationRevision(desired)
 	job := &batchv1.Job{
-		ObjectMeta: c.ObjectMeta(initializationJobName(c.Name())),
+		ObjectMeta: c.ObjectMeta(initializationJobName(c.Name(), desired)),
 		Spec: batchv1.JobSpec{
 			BackoffLimit: &backoff,
 			Template: corev1.PodTemplateSpec{
@@ -284,6 +289,11 @@ func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
 			},
 		},
 	}
+	if job.Labels == nil {
+		job.Labels = make(map[string]string)
+	}
+	job.Labels["ducklake.openeverest.io/initialization"] = "true"
+	job.Labels["ducklake.openeverest.io/revision"] = revision
 	if err := c.Apply(job); err != nil {
 		return fmt.Errorf("apply initialization job: %w", err)
 	}
@@ -328,13 +338,27 @@ func connectionDetails(c *controller.Context) (controller.ConnectionDetails, err
 		return controller.ConnectionDetails{}, err
 	}
 	data := func(key string) string { return string(secret.Data[key]) }
-	extra := make(map[string]string, len(secret.Data))
-	for key, value := range secret.Data {
+	extra := make(map[string]string, len(requiredConnectionContractKeys)+len(optionalConnectionContractKeys))
+	for _, key := range requiredConnectionContractKeys {
+		value, ok := secret.Data[key]
+		if !ok {
+			return controller.ConnectionDetails{}, fmt.Errorf(
+				"DuckLake connection Secret %q is missing contract key %q", secret.Name, key)
+		}
 		extra[key] = string(value)
 	}
-	extra["runtimeSecretName"] = secret.Name
+	for _, key := range optionalConnectionContractKeys {
+		if value, ok := secret.Data[key]; ok {
+			extra[key] = string(value)
+		}
+	}
+	if actual := data("contractVersion"); actual != connectionContractVersion {
+		return controller.ConnectionDetails{}, fmt.Errorf(
+			"DuckLake connection contract %q is unsupported; expected %q",
+			actual, connectionContractVersion)
+	}
 	return controller.ConnectionDetails{
-		Type:                 "ducklake",
+		Type:                 connectionType,
 		Host:                 data("catalogHost"),
 		Port:                 data("catalogPort"),
 		Username:             data("catalogUsername"),
@@ -342,6 +366,10 @@ func connectionDetails(c *controller.Context) (controller.ConnectionDetails, err
 		URI:                  data("attachSpec"),
 		AdditionalProperties: extra,
 	}, nil
+}
+
+func sqlStringLiteral(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }
 
 func envFromSecret(secret string, entries ...string) []corev1.EnvVar {
@@ -391,7 +419,29 @@ func roleResourceName(name string) string       { return name + "-catalog-role" 
 func databaseResourceName(name string) string   { return name + "-catalog" }
 func rolePasswordSecretName(name string) string { return name + "-catalog-password" }
 func runtimeSecretName(name string) string      { return name + "-ducklake-runtime" }
-func initializationJobName(name string) string  { return name + "-initialize" }
+func initializationJobName(name string, desired *desiredLake) string {
+	suffix := "-init-" + initializationRevision(desired)
+	maxBaseLength := 63 - len(suffix)
+	if len(name) > maxBaseLength {
+		name = strings.TrimRight(name[:maxBaseLength], "-")
+	}
+	return name + suffix
+}
+
+func initializationRevision(desired *desiredLake) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{
+		desired.image,
+		desired.ducklakeVersion,
+		desired.cluster,
+		desired.database,
+		desired.role,
+		desired.metadataSchema,
+		desired.dataPath,
+		initializationSQL,
+		connectionContractVersion,
+	}, "\x00")))
+	return hex.EncodeToString(sum[:6])
+}
 
 func catalogHost(cluster, namespace string) string {
 	return fmt.Sprintf("%s-rw.%s.svc", cluster, namespace)
