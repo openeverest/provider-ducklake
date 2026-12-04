@@ -11,6 +11,12 @@ spec:
       targetPort: http
       protocol: TCP
       name: http
+  {{- if ne (toString .Values.service.metricsBindAddress) "0" }}
+    - port: {{ .Values.service.metricsPort }}
+      targetPort: metrics
+      protocol: TCP
+      name: metrics
+  {{- end }}
     - port: 443
       targetPort: admission
       protocol: TCP
