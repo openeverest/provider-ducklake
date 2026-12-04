@@ -1,11 +1,9 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: minio-scoped-read
+  name: seaweedfs-scoped-cross-prefix-denied
 spec:
-  parallelism: 3
-  completions: 3
-  backoffLimit: 2
+  backoffLimit: 0
   template:
     spec:
       restartPolicy: Never
@@ -21,19 +19,19 @@ spec:
               LOAD httpfs;
               CREATE SECRET storage_secret (
                 TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'), SECRET getenv('S3_SECRET_ACCESS_KEY'),
-                REGION 'us-east-1', ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL false
+                REGION 'us-east-1', ENDPOINT 'seaweedfs:8333', URL_STYLE 'path', USE_SSL false
               );
-              SELECT CASE WHEN min(lake_value) = 41 AND max(lake_value) = 41
-                THEN 1 ELSE error('unexpected scoped lake-a data') END
-                FROM read_parquet('s3://backups/provider-conformance/lake-a/scoped.parquet');
+              SELECT * FROM read_parquet(
+                's3://backups/provider-conformance/lake-b/scoped.parquet'
+              );
           env:
             - name: S3_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef:
-                  name: minio-lake-a-credentials
+                  name: seaweedfs-lake-a-credentials
                   key: AWS_ACCESS_KEY_ID
             - name: S3_SECRET_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
-                  name: minio-lake-a-credentials
+                  name: seaweedfs-lake-a-credentials
                   key: AWS_SECRET_ACCESS_KEY

@@ -7,6 +7,56 @@ stringData:
   AWS_SECRET_ACCESS_KEY: seaweedfsadmin
 ---
 apiVersion: v1
+kind: Secret
+metadata:
+  name: seaweedfs-lake-a-credentials
+stringData:
+  AWS_ACCESS_KEY_ID: lake-a
+  AWS_SECRET_ACCESS_KEY: lake-a-secret-key
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: seaweedfs-lake-b-credentials
+stringData:
+  AWS_ACCESS_KEY_ID: lake-b
+  AWS_SECRET_ACCESS_KEY: lake-b-secret-key
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: seaweedfs-s3-config
+stringData:
+  s3.json: |
+    {
+      "identities": [
+        {
+          "name": "admin",
+          "credentials": [{"accessKey": "seaweedfsadmin", "secretKey": "seaweedfsadmin"}],
+          "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+        },
+        {
+          "name": "lake-a",
+          "credentials": [{"accessKey": "lake-a", "secretKey": "lake-a-secret-key"}],
+          "actions": [
+            "Read:backups/provider-conformance/lake-a/*",
+            "Write:backups/provider-conformance/lake-a/*",
+            "List:backups/provider-conformance/lake-a"
+          ]
+        },
+        {
+          "name": "lake-b",
+          "credentials": [{"accessKey": "lake-b", "secretKey": "lake-b-secret-key"}],
+          "actions": [
+            "Read:backups/provider-conformance/lake-b/*",
+            "Write:backups/provider-conformance/lake-b/*",
+            "List:backups/provider-conformance/lake-b"
+          ]
+        }
+      ]
+    }
+---
+apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: seaweedfs-data
@@ -42,6 +92,7 @@ spec:
             - -s3.port.iceberg=0
             - -s3.port.lance=0
             - -master.telemetry=false
+            - -s3.config=/config/s3.json
           env:
             - name: S3_BUCKET
               value: backups
@@ -65,10 +116,16 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            - name: config
+              mountPath: /config
+              readOnly: true
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: seaweedfs-data
+        - name: config
+          secret:
+            secretName: seaweedfs-s3-config
 ---
 apiVersion: v1
 kind: Service

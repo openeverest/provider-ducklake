@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: minio-scoped-write
+  name: seaweedfs-scoped-write
 spec:
   backoffLimit: 2
   template:
@@ -19,7 +19,7 @@ spec:
               LOAD httpfs;
               CREATE SECRET storage_secret (
                 TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'), SECRET getenv('S3_SECRET_ACCESS_KEY'),
-                REGION 'us-east-1', ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL false
+                REGION 'us-east-1', ENDPOINT 'seaweedfs:8333', URL_STYLE 'path', USE_SSL false
               );
               COPY (SELECT 41::BIGINT AS lake_value)
                 TO 's3://backups/provider-conformance/lake-a/scoped.parquet' (FORMAT PARQUET);
@@ -27,12 +27,12 @@ spec:
             - name: S3_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef:
-                  name: minio-lake-a-credentials
+                  name: seaweedfs-lake-a-credentials
                   key: AWS_ACCESS_KEY_ID
             - name: S3_SECRET_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
-                  name: minio-lake-a-credentials
+                  name: seaweedfs-lake-a-credentials
                   key: AWS_SECRET_ACCESS_KEY
         - name: lake-b
           image: duckdb/duckdb:1.5.6
@@ -45,7 +45,7 @@ spec:
               LOAD httpfs;
               CREATE SECRET storage_secret (
                 TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'), SECRET getenv('S3_SECRET_ACCESS_KEY'),
-                REGION 'us-east-1', ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL false
+                REGION 'us-east-1', ENDPOINT 'seaweedfs:8333', URL_STYLE 'path', USE_SSL false
               );
               COPY (SELECT 73::BIGINT AS lake_value)
                 TO 's3://backups/provider-conformance/lake-b/scoped.parquet' (FORMAT PARQUET);
@@ -53,10 +53,10 @@ spec:
             - name: S3_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef:
-                  name: minio-lake-b-credentials
+                  name: seaweedfs-lake-b-credentials
                   key: AWS_ACCESS_KEY_ID
             - name: S3_SECRET_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
-                  name: minio-lake-b-credentials
+                  name: seaweedfs-lake-b-credentials
                   key: AWS_SECRET_ACCESS_KEY
