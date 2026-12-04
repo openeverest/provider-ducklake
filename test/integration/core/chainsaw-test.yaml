@@ -81,6 +81,30 @@ spec:
               test "$job_uid" = "$(kubectl get job test-instance-initialize -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')"
               test "$password" = "$(kubectl get secret test-instance-catalog-password -n "$NAMESPACE" -o jsonpath='{.data.password}')"
 
+    - name: external-credential-change
+      try:
+        - script:
+            content: |
+              kubectl patch secret/lake-data-credentials -n "$NAMESPACE" --type=merge \
+                -p '{"stringData":{"AWS_ACCESS_KEY_ID":"rotated-access-key"}}'
+        - assert:
+            file: 13-assert.yaml
+
+    - name: rejected-reference-surfaces-condition
+      try:
+        - script:
+            content: |
+              kubectl patch backupstorage/lake-data -n "$NAMESPACE" --subresource status --type=merge \
+                -p '{"status":{"conditions":[{"type":"Accepted","status":"False","reason":"Rejected","message":"storage temporarily rejected","lastTransitionTime":"2026-01-01T00:00:00Z"}]}}'
+        - assert:
+            file: 14-assert.yaml
+        - script:
+            content: |
+              kubectl patch backupstorage/lake-data -n "$NAMESPACE" --subresource status --type=merge \
+                -p '{"status":{"conditions":[{"type":"Accepted","status":"True","reason":"Accepted","message":"storage accepted","lastTransitionTime":"2026-01-01T00:00:00Z"}]}}'
+        - assert:
+            file: 15-assert.yaml
+
     - name: delete-instance
       try:
         - delete:
