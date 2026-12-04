@@ -1,0 +1,30 @@
+package provider
+
+const (
+	connectionContractVersion = "v1"
+	connectionType            = "ducklake"
+)
+
+var requiredConnectionContractKeys = []string{
+	"contractVersion",
+	"attachSpec",
+	"catalogHost",
+	"catalogPort",
+	"catalogDatabase",
+	"catalogUsername",
+	"catalogPassword",
+	"metadataSchema",
+	"dataPath",
+	"storageEndpoint",
+	"storageBucket",
+	"storagePrefix",
+	"storageAccessKeyId",
+	"storageSecretAccess",
+	"storageUseSSL",
+	"storagePathStyle",
+	"duckdbVersion",
+}
+
+var optionalConnectionContractKeys = []string{
+	"storageRegion",
+}

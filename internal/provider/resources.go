@@ -208,11 +208,12 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 	}
 
 	attachSpec := fmt.Sprintf(
-		"ATTACH 'ducklake:postgres:' AS lake (DATA_PATH '%s', META_SECRET 'catalog_secret', METADATA_SCHEMA '%s', DATA_INLINING_ROW_LIMIT 0)",
-		desired.dataPath,
+		"ATTACH 'ducklake:postgres:' AS lake (DATA_PATH %s, META_SECRET 'catalog_secret', METADATA_SCHEMA '%s', DATA_INLINING_ROW_LIMIT 0)",
+		sqlStringLiteral(desired.dataPath),
 		desired.metadataSchema,
 	)
 	data := map[string][]byte{
+		"contractVersion":     []byte(connectionContractVersion),
 		"attachSpec":          []byte(attachSpec),
 		"catalogHost":         []byte(catalogHost(desired.cluster, c.Namespace())),
 		"catalogPort":         []byte("5432"),
@@ -330,13 +331,27 @@ func connectionDetails(c *controller.Context) (controller.ConnectionDetails, err
 		return controller.ConnectionDetails{}, err
 	}
 	data := func(key string) string { return string(secret.Data[key]) }
-	extra := make(map[string]string, len(secret.Data))
-	for key, value := range secret.Data {
+	extra := make(map[string]string, len(requiredConnectionContractKeys)+len(optionalConnectionContractKeys))
+	for _, key := range requiredConnectionContractKeys {
+		value, ok := secret.Data[key]
+		if !ok {
+			return controller.ConnectionDetails{}, fmt.Errorf(
+				"DuckLake connection Secret %q is missing contract key %q", secret.Name, key)
+		}
 		extra[key] = string(value)
 	}
-	extra["runtimeSecretName"] = secret.Name
+	for _, key := range optionalConnectionContractKeys {
+		if value, ok := secret.Data[key]; ok {
+			extra[key] = string(value)
+		}
+	}
+	if actual := data("contractVersion"); actual != connectionContractVersion {
+		return controller.ConnectionDetails{}, fmt.Errorf(
+			"DuckLake connection contract %q is unsupported; expected %q",
+			actual, connectionContractVersion)
+	}
 	return controller.ConnectionDetails{
-		Type:                 "ducklake",
+		Type:                 connectionType,
 		Host:                 data("catalogHost"),
 		Port:                 data("catalogPort"),
 		Username:             data("catalogUsername"),
@@ -344,6 +359,10 @@ func connectionDetails(c *controller.Context) (controller.ConnectionDetails, err
 		URI:                  data("attachSpec"),
 		AdditionalProperties: extra,
 	}, nil
+}
+
+func sqlStringLiteral(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }
 
 func envFromSecret(secret string, entries ...string) []corev1.EnvVar {
