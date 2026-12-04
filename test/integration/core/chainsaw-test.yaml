@@ -93,16 +93,15 @@ spec:
 
     - name: rejected-reference-surfaces-condition
       try:
-        - script:
-            content: |
-              kubectl patch backupstorage/lake-data -n "$NAMESPACE" --subresource status --type=merge \
-                -p '{"status":{"conditions":[{"type":"Accepted","status":"False","reason":"Rejected","message":"storage temporarily rejected","lastTransitionTime":"2026-01-01T00:00:00Z"}]}}'
+        - delete:
+            ref:
+              apiVersion: v1
+              kind: Secret
+              name: lake-data-credentials
         - assert:
             file: 14-assert.yaml
-        - script:
-            content: |
-              kubectl patch backupstorage/lake-data -n "$NAMESPACE" --subresource status --type=merge \
-                -p '{"status":{"conditions":[{"type":"Accepted","status":"True","reason":"Accepted","message":"storage accepted","lastTransitionTime":"2026-01-01T00:00:00Z"}]}}'
+        - apply:
+            file: 17-storage-credentials.yaml
         - assert:
             file: 15-assert.yaml
 
