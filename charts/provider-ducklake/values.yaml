@@ -64,6 +64,8 @@ service:
   type: ClusterIP
   # -- Service port for the HTTP server (health endpoints)
   port: 8082
+  # -- Port exposed by the provider Service for Prometheus metrics.
+  metricsPort: 8081
   # -- The address the metrics endpoint binds to. Use "0" to disable.
   metricsBindAddress: ":8081"
 

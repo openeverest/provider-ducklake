@@ -172,6 +172,15 @@ gauges. Expensive table/file inventory scans remain deliberately out of the
 reconcile path; the published health snapshot is created only by a completed
 initialization Job.
 
+The provider chart declares and exposes this endpoint as the `metrics` port on
+the provider Pod and Service. It serves aggregate provider-controller metrics;
+it is not advertised through OpenEverest `Instance.status.monitoring.sources`.
+That contract requires a per-Instance component Pod, while this provider has
+no long-running lakehouse compute Pod. Monitoring extensions can consume these
+metrics as a provider-level Service, but they cannot yet discover them as a
+DuckLake component endpoint. A future compute/exporter plugin should publish
+per-Instance `MonitoringSources`.
+
 Intentionally deferred:
 
 - DuckDB gateway and worker pools;

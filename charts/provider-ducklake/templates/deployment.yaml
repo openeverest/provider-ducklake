@@ -52,6 +52,11 @@ spec:
             - name: http
               containerPort: {{ .Values.service.port }}
               protocol: TCP
+          {{- if ne (toString .Values.service.metricsBindAddress) "0" }}
+            - name: metrics
+              containerPort: {{ .Values.service.metricsPort }}
+              protocol: TCP
+          {{- end }}
             - name: admission
               containerPort: 9443
               protocol: TCP
