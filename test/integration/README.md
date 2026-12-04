@@ -9,6 +9,10 @@ The `core/` suite exercises the full provider translation and status lifecycle
 through the OpenEverest controller. CNPG readiness is simulated because its
 operator is intentionally not started in the integration cluster.
 
+The `storage/` suite deploys SeaweedFS and exercises real path-style DuckDB
+writes, prefix separation, and parallel reads. It provides the repeatable
+evidence for capabilities marked `verified` in the backend matrix.
+
 ## Layout
 
 ```
@@ -20,6 +24,7 @@ test/
       chainsaw-test.yaml       # Test definition: ordered steps
       00-assert.yaml           # Step files, prefixed by execution order
       ...
+    storage/                   # Real S3-compatible backend conformance
 ```
 
 Each suite is a directory containing one `chainsaw-test.yaml` plus the
@@ -59,6 +64,7 @@ Then:
 ```bash
 make test-integration        # all suites
 make test-integration-core   # just the core suite
+make test-integration-storage # just the storage conformance suite
 ```
 
 ## Running in CI
