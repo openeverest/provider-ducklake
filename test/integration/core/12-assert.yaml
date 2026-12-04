@@ -13,6 +13,7 @@ kind: Secret
 metadata:
   name: test-instance-conn
 data:
+  contractVersion: djE=
   (attachSpec != null): true
   (dataPath != null): true
   (storageAccessKeyId != null): true

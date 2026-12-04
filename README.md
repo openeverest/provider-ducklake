@@ -93,6 +93,7 @@ to a Secret containing:
 
 - `type=ducklake`
 - `host`, `port`, `username`, `password`
+- `contractVersion=v1`
 - `attachSpec`
 - catalog database/schema values
 - S3 endpoint, region, bucket, prefix, and credentials
@@ -100,6 +101,32 @@ to a Secret containing:
 
 This Secret is the boundary consumed by query and ETL plugins. Plugins should
 not infer catalog or storage resources from their own configuration.
+
+### Version 1 contract
+
+The provider publishes a fixed allowlist from its internal runtime Secret.
+Adding an internal key therefore cannot silently add another consumer-facing
+credential. Required keys are:
+
+| Keys | Sensitivity |
+| --- | --- |
+| `contractVersion`, `attachSpec` | non-sensitive |
+| `catalogHost`, `catalogPort`, `catalogDatabase`, `catalogUsername`, `metadataSchema` | non-sensitive |
+| `catalogPassword` | sensitive |
+| `dataPath`, `storageEndpoint`, `storageBucket`, `storagePrefix`, `storageUseSSL`, `storagePathStyle` | non-sensitive |
+| `storageAccessKeyId`, `storageSecretAccess` | sensitive |
+| `duckdbVersion` | non-sensitive |
+
+`storageRegion` is optional. Contract additions are backward-compatible;
+renames and removals require a new major contract version. Consumers should
+mount only the keys they need and never log the connection Secret.
+
+The canonical `attachSpec` is a complete DuckDB statement with SQL-escaped
+data paths. Consumers are still responsible for creating the referenced
+catalog and S3 DuckDB Secrets from the supplied credentials before executing
+it. The current `v1` contract contains the `BackupStorage` access key because
+that is the only credential-capability primitive available today; scoped
+consumer credentials are tracked separately from this contract.
 
 ## Scope
 

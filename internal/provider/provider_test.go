@@ -97,15 +97,25 @@ func TestConnectionDetailsPublishesDuckLakeContract(t *testing.T) {
 			Namespace: "team-a",
 		},
 		Data: map[string][]byte{
-			"attachSpec":         []byte("ATTACH 'ducklake:postgres:' AS lake"),
-			"catalogHost":        []byte("catalog-rw.team-a.svc"),
-			"catalogPort":        []byte("5432"),
-			"catalogUsername":    []byte("ducklake_analytics"),
-			"catalogPassword":    []byte("password"),
-			"metadataSchema":     []byte("ducklake_analytics"),
-			"dataPath":           []byte("s3://lakehouse/analytics/"),
-			"duckdbVersion":      []byte("1.5.6"),
-			"storageAccessKeyId": []byte("access"),
+			"contractVersion":     []byte(connectionContractVersion),
+			"attachSpec":          []byte("ATTACH 'ducklake:postgres:' AS lake"),
+			"catalogHost":         []byte("catalog-rw.team-a.svc"),
+			"catalogPort":         []byte("5432"),
+			"catalogDatabase":     []byte("ducklake_analytics"),
+			"catalogUsername":     []byte("ducklake_analytics"),
+			"catalogPassword":     []byte("password"),
+			"metadataSchema":      []byte("ducklake_analytics"),
+			"dataPath":            []byte("s3://lakehouse/analytics/"),
+			"storageEndpoint":     []byte("s3.example.test"),
+			"storageRegion":       []byte("us-east-1"),
+			"storageBucket":       []byte("lakehouse"),
+			"storagePrefix":       []byte("analytics"),
+			"storageAccessKeyId":  []byte("access"),
+			"storageSecretAccess": []byte("secret"),
+			"storageUseSSL":       []byte("true"),
+			"storagePathStyle":    []byte("true"),
+			"duckdbVersion":       []byte("1.5.6"),
+			"internalOnly":        []byte("do-not-publish"),
 		},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()
@@ -122,6 +132,46 @@ func TestConnectionDetailsPublishesDuckLakeContract(t *testing.T) {
 	}
 	if details.AdditionalProperties["dataPath"] != "s3://lakehouse/analytics/" {
 		t.Fatalf("dataPath = %q", details.AdditionalProperties["dataPath"])
+	}
+	if details.AdditionalProperties["contractVersion"] != connectionContractVersion {
+		t.Fatalf("contractVersion = %q", details.AdditionalProperties["contractVersion"])
+	}
+	if _, exists := details.AdditionalProperties["internalOnly"]; exists {
+		t.Fatal("internal runtime Secret key leaked into the connection contract")
+	}
+}
+
+func TestConnectionDetailsRejectsIncompleteContract(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      runtimeSecretName("analytics"),
+			Namespace: "team-a",
+		},
+		Data: map[string][]byte{"contractVersion": []byte(connectionContractVersion)},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()
+	ctx := controller.NewContext(t.Context(), cl, &corev1alpha1.Instance{
+		ObjectMeta: metav1.ObjectMeta{Name: "analytics", Namespace: "team-a"},
+	}, "ducklake")
+
+	_, err := connectionDetails(ctx)
+	if err == nil {
+		t.Fatal("expected incomplete contract to fail")
+	}
+}
+
+func TestSQLStringLiteralEscapesAttachPaths(t *testing.T) {
+	t.Parallel()
+
+	got := sqlStringLiteral("s3://bucket/team's-lake/")
+	want := "'s3://bucket/team''s-lake/'"
+	if got != want {
+		t.Fatalf("sqlStringLiteral() = %q, want %q", got, want)
 	}
 }
 
