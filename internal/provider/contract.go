@@ -28,4 +28,7 @@ var requiredConnectionContractKeys = []string{
 var optionalConnectionContractKeys = []string{
 	"storageRegion",
 	"initializationRevision",
+	"catalogReachable",
+	"storageReachable",
+	"healthObservedAt",
 }

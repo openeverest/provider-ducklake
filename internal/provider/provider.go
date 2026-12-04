@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"time"
 
 	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -103,12 +104,14 @@ func (p *Provider) Status(c *controller.Context) (controller.Status, error) {
 	job := &batchv1.Job{}
 	if err := c.Get(job, initializationJobName(c.Name(), desired)); err != nil {
 		if apierrors.IsNotFound(err) {
+			observeInstance(c, desired, false, 0)
 			return controller.Progressing("waiting for DuckLake initialization"), nil
 		}
 		return controller.Status{}, err
 	}
 	for _, condition := range job.Status.Conditions {
 		if condition.Type == batchv1.JobFailed && condition.Status == corev1.ConditionTrue {
+			observeInstance(c, desired, false, 0)
 			return controller.Failed(condition.Message), nil
 		}
 		if condition.Type == batchv1.JobComplete && condition.Status == corev1.ConditionTrue {
@@ -116,9 +119,21 @@ func (p *Provider) Status(c *controller.Context) (controller.Status, error) {
 			if err != nil {
 				return controller.Status{}, err
 			}
+			verifiedAt := condition.LastTransitionTime.Time
+			if verifiedAt.IsZero() {
+				verifiedAt = job.CreationTimestamp.Time
+			}
+			if verifiedAt.IsZero() {
+				verifiedAt = time.Now().UTC()
+			}
+			details.AdditionalProperties["catalogReachable"] = "verified"
+			details.AdditionalProperties["storageReachable"] = "verified"
+			details.AdditionalProperties["healthObservedAt"] = verifiedAt.Format(time.RFC3339)
+			observeInstance(c, desired, true, verifiedAt.Unix())
 			return controller.ReadyWithConnectionDetails(details).WithAvailable(controller.Available), nil
 		}
 	}
+	observeInstance(c, desired, false, 0)
 	return controller.Progressing("initializing the DuckLake catalog and data path"), nil
 }
 
@@ -127,6 +142,7 @@ func (p *Provider) Status(c *controller.Context) (controller.Status, error) {
 // and cannot be safely coordinated across restored catalog versions.
 func (p *Provider) Cleanup(c *controller.Context) error {
 	p.references.forget(c)
+	forgetInstanceMetrics(c)
 	return nil
 }
 

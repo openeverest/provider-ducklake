@@ -4,6 +4,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -205,6 +206,31 @@ func TestInitializationRevisionSeparatesImmutableJobInputs(t *testing.T) {
 	if len(baseName) > 63 {
 		t.Fatalf("initialization Job name exceeds DNS label limit: %q", baseName)
 	}
+}
+
+func TestObserveInstanceHealthMetrics(t *testing.T) {
+	t.Parallel()
+
+	instance := instanceWithParameters(`{"catalog":{"cluster":"catalog"},"storage":{"name":"lake"}}`)
+	instance.Name = "metrics-test"
+	instance.Namespace = "team-a"
+	ctx := controller.NewContext(t.Context(), nil, instance, "ducklake")
+	desired := &desiredLake{image: "duckdb/duckdb:1.5.6", ducklakeVersion: "1.5.6"}
+
+	observeInstance(ctx, desired, true, 1234)
+	metrics := getProviderMetrics()
+	if got := testutil.ToFloat64(metrics.initialized.WithLabelValues("team-a", "metrics-test")); got != 1 {
+		t.Fatalf("initialized metric = %v, want 1", got)
+	}
+	if got := testutil.ToFloat64(metrics.lastVerified.WithLabelValues("team-a", "metrics-test")); got != 1234 {
+		t.Fatalf("last verified metric = %v, want 1234", got)
+	}
+
+	observeInstance(ctx, desired, false, 0)
+	if got := testutil.ToFloat64(metrics.available.WithLabelValues("team-a", "metrics-test")); got != 0 {
+		t.Fatalf("available metric = %v, want 0", got)
+	}
+	forgetInstanceMetrics(ctx)
 }
 
 func TestReferenceIndexMapsOnlyAffectedInstances(t *testing.T) {
