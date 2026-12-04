@@ -61,3 +61,63 @@ spec:
             for:
               condition:
                 name: Complete
+
+    - name: install-minio
+      try:
+        - apply:
+            file: 30-minio.yaml
+        - wait:
+            apiVersion: apps/v1
+            kind: Deployment
+            name: minio
+            for:
+              condition:
+                name: Available
+
+    - name: provision-scoped-credentials
+      try:
+        - apply:
+            file: 31-minio-credentials.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-provision-scoped-credentials
+            for:
+              condition:
+                name: Complete
+
+    - name: scoped-writes
+      try:
+        - apply:
+            file: 32-scoped-write.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-scoped-write
+            for:
+              condition:
+                name: Complete
+
+    - name: scoped-read
+      try:
+        - apply:
+            file: 33-scoped-read.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-scoped-read
+            for:
+              condition:
+                name: Complete
+
+    - name: scoped-cross-prefix-access-is-denied
+      try:
+        - apply:
+            file: 34-scoped-denied.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-scoped-cross-prefix-denied
+            for:
+              condition:
+                name: Failed

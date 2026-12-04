@@ -113,7 +113,7 @@ probe exists in this repository.
 | Backend | Basic lifecycle | Prefix isolation | Versioning / delete markers | Scoped credentials | Recovery |
 | --- | --- | --- | --- | --- | --- |
 | AWS S3 | unknown | unknown | unknown | unknown | unknown |
-| MinIO | unknown | unknown | unknown | unknown | unknown |
+| MinIO | verified | verified | unknown | verified for externally provisioned Secrets | unknown |
 | Ceph | unknown | unknown | unknown | unknown | unknown |
 | GCS S3 interoperability | unknown | unknown | unknown | unknown | unknown |
 | SeaweedFS | verified | verified | unknown | unknown | unknown |

@@ -1,0 +1,39 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-scoped-read
+spec:
+  parallelism: 3
+  completions: 3
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: duckdb
+          image: duckdb/duckdb:1.5.6
+          command:
+            - duckdb
+            - -bail
+            - -c
+            - |
+              INSTALL httpfs;
+              LOAD httpfs;
+              CREATE SECRET storage_secret (
+                TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'), SECRET getenv('S3_SECRET_ACCESS_KEY'),
+                REGION 'us-east-1', ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL false
+              );
+              SELECT CASE WHEN min(lake_value) = 41 AND max(lake_value) = 41
+                THEN 1 ELSE error('unexpected scoped lake-a data') END
+                FROM read_parquet('s3://backups/provider-conformance/lake-a/scoped.parquet');
+          env:
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: minio-lake-a-credentials
+                  key: AWS_ACCESS_KEY_ID
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: minio-lake-a-credentials
+                  key: AWS_SECRET_ACCESS_KEY

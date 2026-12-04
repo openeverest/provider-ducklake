@@ -49,11 +49,11 @@ var storageSupportMatrix = map[string]storageCapabilities{
 	},
 	backendMinIO: {
 		Name:              backendMinIO,
-		BasicOperations:   capabilityUnknown,
-		PrefixIsolation:   capabilityUnknown,
+		BasicOperations:   capabilityVerified,
+		PrefixIsolation:   capabilityVerified,
 		Versioning:        capabilityUnknown,
 		DeleteMarkers:     capabilityUnknown,
-		ScopedCredentials: capabilityUnknown,
+		ScopedCredentials: capabilityVerified,
 		Recovery:          capabilityUnknown,
 	},
 	backendCeph: {
