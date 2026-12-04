@@ -86,6 +86,28 @@ role, schema, and prefix names can be overridden.
 See [examples/](examples/) and the generated contract in
 [definition/](definition/).
 
+## Version and rotation behavior
+
+The provider treats its initialization Job as an immutable compatibility
+record. Its name includes a revision of the DuckDB image, selected component
+version, catalog/data identity, initialization SQL, and connection-contract
+version. A supported bundle upgrade creates a new Job without mutating or
+deleting the completed Job. Rolling back to an already initialized compatible
+bundle reuses that revision.
+
+Catalog and object-store credential changes do not create or rerun an
+initialization Job. Reconciliation updates the internal runtime Secret and the
+versioned consumer contract while preserving the database password Secret and
+catalog resources. Unsupported provider version bundles are rejected by the
+OpenEverest version catalog before provider mutation.
+
+`definition/versions.yaml` is the supported DuckDB/DuckLake compatibility
+matrix. Component image overrides are an explicit advanced bypass and are not
+covered by that matrix. Clients should reload the connection Secret after a
+credential rotation: the provider updates all material atomically in
+Kubernetes, but it cannot keep a retired catalog password or object credential
+valid in an external system.
+
 ## Connection contract
 
 After the initialization Job completes, `.status.connectionSecretRef` points
@@ -117,9 +139,10 @@ credential. Required keys are:
 | `storageAccessKeyId`, `storageSecretAccess` | sensitive |
 | `duckdbVersion` | non-sensitive |
 
-`storageRegion` is optional. Contract additions are backward-compatible;
-renames and removals require a new major contract version. Consumers should
-mount only the keys they need and never log the connection Secret.
+`storageRegion` and `initializationRevision` are optional. Contract additions
+are backward-compatible; renames and removals require a new major contract
+version. Consumers should mount only the keys they need and never log the
+connection Secret.
 
 The canonical `attachSpec` is a complete DuckDB statement with SQL-escaped
 data paths. Consumers are still responsible for creating the referenced

@@ -1,7 +1,9 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: test-instance-initialize
+  labels:
+    ducklake.openeverest.io/initialization: "true"
+    core.openeverest.io/instance: test-instance
 spec:
   backoffLimit: 3
   template:

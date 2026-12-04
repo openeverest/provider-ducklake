@@ -175,6 +175,38 @@ func TestSQLStringLiteralEscapesAttachPaths(t *testing.T) {
 	}
 }
 
+func TestInitializationRevisionSeparatesImmutableJobInputs(t *testing.T) {
+	t.Parallel()
+
+	base := desiredLake{
+		image:           "duckdb/duckdb:1.5.6",
+		ducklakeVersion: "1.5.6",
+		cluster:         "catalog",
+		database:        "ducklake_test",
+		role:            "ducklake_role_test",
+		metadataSchema:  "ducklake_test",
+		dataPath:        "s3://lakehouse/test/",
+	}
+	changed := base
+	changed.image = "duckdb/duckdb:1.5.7"
+	changed.ducklakeVersion = "1.5.7"
+
+	baseName := initializationJobName("test-instance", &base)
+	changedName := initializationJobName("test-instance", &changed)
+	if baseName == changedName {
+		t.Fatalf("different immutable revisions use the same Job name %q", baseName)
+	}
+	credentialRotation := base
+	credentialRotation.storageAccessKey = "rotated"
+	credentialRotation.storageSecretKey = "rotated"
+	if got := initializationJobName("test-instance", &credentialRotation); got != baseName {
+		t.Fatalf("credential rotation changed Job revision: got %q, want %q", got, baseName)
+	}
+	if len(baseName) > 63 {
+		t.Fatalf("initialization Job name exceeds DNS label limit: %q", baseName)
+	}
+}
+
 func TestReferenceIndexMapsOnlyAffectedInstances(t *testing.T) {
 	t.Parallel()
 
