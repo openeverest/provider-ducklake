@@ -70,9 +70,25 @@ func TestValidate(t *testing.T) {
 			want:   1,
 		},
 		{
-			name:   "immutable credential class",
+			name:   "scoped class requires secret",
 			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialClass":"read-only"}}`,
-			old:    `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialClass":"bootstrap"}}`,
+			want:   1,
+		},
+		{
+			name:   "bootstrap cannot name secret",
+			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialSecretRef":"scoped"}}`,
+			want:   1,
+		},
+		{
+			name:   "immutable credential class",
+			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialClass":"read-write","credentialSecretRef":"scoped"}}`,
+			old:    `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialClass":"read-only","credentialSecretRef":"scoped"}}`,
+			want:   1,
+		},
+		{
+			name:   "immutable credential secret",
+			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialClass":"read-only","credentialSecretRef":"new"}}`,
+			old:    `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialClass":"read-only","credentialSecretRef":"old"}}`,
 			want:   1,
 		},
 	}
@@ -234,36 +250,40 @@ func TestResolveStorageCredentialClass(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name     string
-		explicit string
-		scoped   capability
-		want     storageCredentialClass
-		wantErr  bool
+		name      string
+		explicit  string
+		secretRef string
+		want      storageCredentialClass
+		wantErr   bool
 	}{
-		{name: "default is explicit bootstrap", want: storageCredentialBootstrap, scoped: capabilityUnknown},
+		{name: "default is explicit bootstrap", want: storageCredentialBootstrap},
 		{
-			name:     "read-only requires verified backend",
+			name:     "read-only requires referenced secret",
 			explicit: string(storageCredentialReadOnly),
-			scoped:   capabilityUnknown,
 			wantErr:  true,
 		},
 		{
-			name:     "verified scoped read-only",
-			explicit: string(storageCredentialReadOnly),
-			scoped:   capabilityVerified,
-			want:     storageCredentialReadOnly,
+			name:      "referenced scoped read-only",
+			explicit:  string(storageCredentialReadOnly),
+			secretRef: "lake-readonly",
+			want:      storageCredentialReadOnly,
 		},
 		{
-			name:     "unknown class",
-			explicit: "owner",
-			scoped:   capabilityVerified,
-			wantErr:  true,
+			name:      "unknown class",
+			explicit:  "owner",
+			secretRef: "lake-owner",
+			wantErr:   true,
+		},
+		{
+			name:      "bootstrap rejects secret",
+			secretRef: "source",
+			wantErr:   true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := resolveStorageCredentialClass(tt.explicit, tt.scoped)
+			got, err := resolveStorageCredentialClass(tt.explicit, tt.secretRef)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("expected credential class resolution to fail")

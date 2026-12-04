@@ -64,4 +64,11 @@ type StorageReference struct {
 	// backend is rejected rather than silently weakened.
 	// +optional
 	CredentialClass string `json:"credentialClass,omitempty"`
+
+	// CredentialSecretRef names a same-namespace Secret containing explicitly
+	// provisioned AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY credentials for
+	// the selected non-bootstrap class. Bootstrap always uses the
+	// BackupStorage credential.
+	// +optional
+	CredentialSecretRef string `json:"credentialSecretRef,omitempty"`
 }

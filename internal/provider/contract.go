@@ -38,5 +38,6 @@ var optionalConnectionContractKeys = []string{
 	"storageDeleteMarkers",
 	"storageScopedCredentials",
 	"storageCredentialClass",
+	"storageCredentialSource",
 	"storageRecovery",
 }

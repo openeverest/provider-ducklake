@@ -71,6 +71,13 @@ spec:
                 BackupStorage credential. A class that is not supported by the concrete
                 backend is rejected rather than silently weakened.
               type: string
+            credentialSecretRef:
+              description: |-
+                CredentialSecretRef names a same-namespace Secret containing explicitly
+                provisioned AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY credentials for
+                the selected non-bootstrap class. Bootstrap always uses the
+                BackupStorage credential.
+              type: string
             name:
               description: Name is the BackupStorage in the Instance namespace.
               type: string
