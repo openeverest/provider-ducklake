@@ -144,6 +144,11 @@ are backward-compatible; renames and removals require a new major contract
 version. Consumers should mount only the keys they need and never log the
 connection Secret.
 
+After initialization, the provider also publishes `catalogReachable` and
+`storageReachable` as `verified`, plus `healthObservedAt`. These fields have
+snapshot semantics: the completed Job proved both paths for that revision at
+the timestamp shown. They are not continuous network probes.
+
 The canonical `attachSpec` is a complete DuckDB statement with SQL-escaped
 data paths. Consumers are still responsible for creating the referenced
 catalog and S3 DuckDB Secrets from the supplied credentials before executing
@@ -160,6 +165,12 @@ Included now:
 - S3-compatible `BackupStorage` integration;
 - one-time DuckLake initialization;
 - typed connection output and finalizer/owner cleanup.
+
+The provider metrics endpoint exposes initialization, availability, active
+revision, DuckDB version, and last-verification freshness as Prometheus
+gauges. Expensive table/file inventory scans remain deliberately out of the
+reconcile path; the published health snapshot is created only by a completed
+initialization Job.
 
 Intentionally deferred:
 
