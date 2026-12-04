@@ -1,0 +1,13 @@
+# Provider identity and component definitions.
+# Edit this file to add or remove components.
+# Run `make generate` after making changes.
+
+componentTypes:
+    ducklake:
+        kind: lakehouse
+components:
+    lakehouse:
+        type: ducklake
+        parametersSchema: DucklakeParameters
+name: ducklake
+parametersSchema: Parameters

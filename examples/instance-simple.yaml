@@ -1,0 +1,26 @@
+# One durable lakehouse backed by an existing PostgreSQL Instance and
+# S3-compatible BackupStorage. Query workers are intentionally not part of this
+# resource.
+apiVersion: core.openeverest.io/v1alpha1
+kind: Instance
+metadata:
+  name: analytics
+spec:
+  providerRef:
+    name: ducklake
+  version: 1.0.0
+  topology:
+    type: default
+  parameters:
+    catalog:
+      instanceRef: platform-postgres
+    storage:
+      name: lake-data
+    # The provider creates a dedicated database, login role, and metadata
+    # schema. These can be overridden when a fixed naming policy is required.
+    # metadataSchema: analytics
+    # prefix: analytics
+    # retainData: true
+  components:
+    lakehouse:
+      version: 1.5.6

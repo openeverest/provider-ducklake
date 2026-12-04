@@ -1,0 +1,23 @@
+apiVersion: core.openeverest.io/v1alpha1
+kind: Instance
+metadata:
+  name: finance-lake
+spec:
+  providerRef:
+    name: ducklake
+  version: 1.0.0
+  topology:
+    type: default
+  parameters:
+    catalog:
+      cluster: finance-catalog
+      database: finance_ducklake
+      role: finance_ducklake
+    storage:
+      name: seaweedfs-s3
+    metadataSchema: finance_lake
+    prefix: teams/finance
+    retainData: true
+  components:
+    lakehouse:
+      version: 1.5.6

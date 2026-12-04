@@ -1,0 +1,16 @@
+# Component type version catalog.
+# Add new versions here when operator releases are available.
+# Name the default version per type via `defaultVersion`.
+
+componentTypes:
+    ducklake:
+        defaultVersion: 1.5.6
+        versions:
+            - image: duckdb/duckdb:1.5.6
+              version: 1.5.6
+
+defaultVersion: "1.0.0"
+versions:
+    - name: "1.0.0"
+      components:
+          lakehouse: "1.5.6"

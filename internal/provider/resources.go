@@ -1,0 +1,407 @@
+package provider
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"path"
+	"strings"
+
+	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
+
+	"github.com/openeverest/provider-ducklake/definition"
+	"github.com/openeverest/provider-ducklake/internal/common"
+)
+
+type desiredLake struct {
+	parameters       definition.Parameters
+	cluster          string
+	database         string
+	role             string
+	metadataSchema   string
+	prefix           string
+	dataPath         string
+	image            string
+	ducklakeVersion  string
+	storageEndpoint  string
+	storageRegion    string
+	storageAccessKey string
+	storageSecretKey string
+	storageBucket    string
+	storageSSL       bool
+	storagePathStyle bool
+}
+
+func resolveDesired(c *controller.Context) (*desiredLake, error) {
+	var params definition.Parameters
+	if err := c.DecodeParameters(&params); err != nil {
+		return nil, fmt.Errorf("decode lakehouse parameters: %w", err)
+	}
+
+	cluster := params.Catalog.Cluster
+	if cluster == "" {
+		cluster = params.Catalog.InstanceRef
+	}
+	database := params.Catalog.Database
+	if database == "" {
+		database = postgresName("ducklake", c.Name())
+	}
+	role := params.Catalog.Role
+	if role == "" {
+		role = postgresName("ducklake_role", c.Name())
+	}
+	metadataSchema := params.MetadataSchema
+	if metadataSchema == "" {
+		metadataSchema = postgresName("ducklake", c.Name())
+	}
+	prefix := strings.Trim(params.Prefix, "/")
+	if prefix == "" {
+		prefix = c.Name()
+	}
+
+	storage, err := c.BackupStorage(params.Storage.Name)
+	if err != nil {
+		return nil, err
+	}
+	s3, credentials, err := c.BackupStorageS3(storage)
+	if err != nil {
+		return nil, fmt.Errorf("decode BackupStorage %q: %w", params.Storage.Name, err)
+	}
+	if storage.Spec.Location.ObjectStore == nil {
+		return nil, fmt.Errorf("BackupStorage %q has no objectStore location", params.Storage.Name)
+	}
+	endpoint, err := s3.Endpoint()
+	if err != nil {
+		return nil, fmt.Errorf("parse BackupStorage endpoint: %w", err)
+	}
+	storagePrefix := strings.Trim(storage.Spec.Location.ObjectStore.Prefix, "/")
+	objectPrefix := path.Join(storagePrefix, prefix)
+
+	component := c.Instance().Spec.Components[common.ComponentLakehouse]
+	spec, err := c.ProviderSpec()
+	if err != nil {
+		return nil, err
+	}
+	image := component.Image
+	if image == "" && component.Version != "" {
+		image = controller.GetImageForVersion(spec, common.ComponentLakehouse, component.Version)
+	}
+	if image == "" {
+		image = controller.GetDefaultImageForComponent(spec, common.ComponentLakehouse)
+	}
+	if image == "" {
+		return nil, fmt.Errorf("no DuckDB image is configured for component %q", common.ComponentLakehouse)
+	}
+
+	return &desiredLake{
+		parameters:       params,
+		cluster:          cluster,
+		database:         database,
+		role:             role,
+		metadataSchema:   metadataSchema,
+		prefix:           objectPrefix,
+		dataPath:         fmt.Sprintf("s3://%s/%s/", storage.Spec.Location.ObjectStore.Bucket, objectPrefix),
+		image:            image,
+		ducklakeVersion:  component.Version,
+		storageEndpoint:  endpoint.HostPort(),
+		storageRegion:    s3.Region,
+		storageAccessKey: credentials.AccessKeyID,
+		storageSecretKey: credentials.SecretAccessKey,
+		storageBucket:    storage.Spec.Location.ObjectStore.Bucket,
+		storageSSL:       endpoint.Secure,
+		storagePathStyle: s3.ForcePathStyle,
+	}, nil
+}
+
+func ensureCatalogResources(c *controller.Context, desired *desiredLake) error {
+	passwordSecret := rolePasswordSecretName(c.Name())
+	secret := &corev1.Secret{}
+	if err := c.Get(secret, passwordSecret); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return fmt.Errorf("get role password secret: %w", err)
+		}
+		password, err := randomPassword()
+		if err != nil {
+			return err
+		}
+		secret = &corev1.Secret{
+			ObjectMeta: c.ObjectMeta(passwordSecret),
+			Type:       corev1.SecretTypeBasicAuth,
+			Data: map[string][]byte{
+				corev1.BasicAuthUsernameKey: []byte(desired.role),
+				corev1.BasicAuthPasswordKey: []byte(password),
+			},
+		}
+		if err := c.Apply(secret); err != nil {
+			return fmt.Errorf("apply role password secret: %w", err)
+		}
+	}
+
+	role := &cnpgv1.DatabaseRole{
+		ObjectMeta: c.ObjectMeta(roleResourceName(c.Name())),
+		Spec: cnpgv1.DatabaseRoleSpec{
+			RoleConfiguration: cnpgv1.RoleConfiguration{
+				Name:  desired.role,
+				Login: true,
+				PasswordSecret: &cnpgv1.LocalObjectReference{
+					Name: passwordSecret,
+				},
+			},
+			ClusterRef:    corev1.LocalObjectReference{Name: desired.cluster},
+			ReclaimPolicy: reclaimRole(desired.parameters.RetainData),
+		},
+	}
+	if err := c.Apply(role); err != nil {
+		return fmt.Errorf("apply catalog role: %w", err)
+	}
+
+	database := &cnpgv1.Database{
+		ObjectMeta: c.ObjectMeta(databaseResourceName(c.Name())),
+		Spec: cnpgv1.DatabaseSpec{
+			ClusterRef:    corev1.LocalObjectReference{Name: desired.cluster},
+			Name:          desired.database,
+			Owner:         desired.role,
+			ReclaimPolicy: reclaimDatabase(desired.parameters.RetainData),
+		},
+	}
+	if err := c.Apply(database); err != nil {
+		return fmt.Errorf("apply catalog database: %w", err)
+	}
+	return nil
+}
+
+func catalogResourcesReady(c *controller.Context, desired *desiredLake) (bool, bool, error) {
+	role := &cnpgv1.DatabaseRole{}
+	if err := c.Get(role, roleResourceName(c.Name())); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, false, nil
+		}
+		return false, false, fmt.Errorf("get catalog role: %w", err)
+	}
+	database := &cnpgv1.Database{}
+	if err := c.Get(database, databaseResourceName(c.Name())); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, false, nil
+		}
+		return false, false, fmt.Errorf("get catalog database: %w", err)
+	}
+	_ = desired
+	return ptrTrue(role.Status.Applied), ptrTrue(database.Status.Applied), nil
+}
+
+func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
+	passwordSecret := &corev1.Secret{}
+	if err := c.Get(passwordSecret, rolePasswordSecretName(c.Name())); err != nil {
+		return fmt.Errorf("get role password secret: %w", err)
+	}
+	password := string(passwordSecret.Data[corev1.BasicAuthPasswordKey])
+	if password == "" {
+		return fmt.Errorf("role password secret is missing %q", corev1.BasicAuthPasswordKey)
+	}
+
+	attachSpec := fmt.Sprintf(
+		"ATTACH 'ducklake:postgres:' AS lake (DATA_PATH '%s', META_SECRET 'catalog_secret', METADATA_SCHEMA '%s', DATA_INLINING_ROW_LIMIT 0)",
+		desired.dataPath,
+		desired.metadataSchema,
+	)
+	data := map[string][]byte{
+		"attachSpec":          []byte(attachSpec),
+		"catalogHost":         []byte(catalogHost(desired.cluster, c.Namespace())),
+		"catalogPort":         []byte("5432"),
+		"catalogDatabase":     []byte(desired.database),
+		"catalogUsername":     []byte(desired.role),
+		"catalogPassword":     []byte(password),
+		"metadataSchema":      []byte(desired.metadataSchema),
+		"dataPath":            []byte(desired.dataPath),
+		"storageEndpoint":     []byte(desired.storageEndpoint),
+		"storageRegion":       []byte(desired.storageRegion),
+		"storageBucket":       []byte(desired.storageBucket),
+		"storagePrefix":       []byte(desired.prefix),
+		"storageAccessKeyId":  []byte(desired.storageAccessKey),
+		"storageSecretAccess": []byte(desired.storageSecretKey),
+		"storageUseSSL":       []byte(fmt.Sprint(desired.storageSSL)),
+		"storagePathStyle":    []byte(fmt.Sprint(desired.storagePathStyle)),
+		"duckdbVersion":       []byte(desired.ducklakeVersion),
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: c.ObjectMeta(runtimeSecretName(c.Name())),
+		Type:       corev1.SecretTypeOpaque,
+		Data:       data,
+	}
+	if err := c.Apply(secret); err != nil {
+		return fmt.Errorf("apply DuckLake runtime secret: %w", err)
+	}
+	return nil
+}
+
+func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
+	secretName := runtimeSecretName(c.Name())
+	backoff := int32(3)
+	job := &batchv1.Job{
+		ObjectMeta: c.ObjectMeta(initializationJobName(c.Name())),
+		Spec: batchv1.JobSpec{
+			BackoffLimit: &backoff,
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					RestartPolicy: corev1.RestartPolicyNever,
+					Containers: []corev1.Container{{
+						Name:    "initialize",
+						Image:   desired.image,
+						Command: []string{"duckdb", "-bail", "-c", initializationSQL},
+						Env: envFromSecret(secretName,
+							"CATALOG_HOST:catalogHost",
+							"CATALOG_PORT:catalogPort",
+							"CATALOG_DATABASE:catalogDatabase",
+							"CATALOG_USERNAME:catalogUsername",
+							"CATALOG_PASSWORD:catalogPassword",
+							"METADATA_SCHEMA:metadataSchema",
+							"DATA_PATH:dataPath",
+							"S3_ENDPOINT:storageEndpoint",
+							"S3_REGION:storageRegion",
+							"S3_ACCESS_KEY_ID:storageAccessKeyId",
+							"S3_SECRET_ACCESS_KEY:storageSecretAccess",
+							"S3_USE_SSL:storageUseSSL",
+							"S3_PATH_STYLE:storagePathStyle",
+						),
+						Resources: corev1.ResourceRequirements{
+							Requests: corev1.ResourceList{
+								corev1.ResourceCPU:    resource.MustParse("100m"),
+								corev1.ResourceMemory: resource.MustParse("128Mi"),
+							},
+							Limits: corev1.ResourceList{
+								corev1.ResourceCPU:    resource.MustParse("1"),
+								corev1.ResourceMemory: resource.MustParse("1Gi"),
+							},
+						},
+					}},
+				},
+			},
+		},
+	}
+	if err := c.Apply(job); err != nil {
+		return fmt.Errorf("apply initialization job: %w", err)
+	}
+	return nil
+}
+
+const initializationSQL = `
+INSTALL httpfs;
+INSTALL postgres;
+INSTALL ducklake;
+LOAD httpfs;
+LOAD postgres;
+LOAD ducklake;
+CREATE SECRET catalog_secret (
+  TYPE postgres,
+  HOST getenv('CATALOG_HOST'),
+  PORT (getenv('CATALOG_PORT'))::INTEGER,
+  DATABASE getenv('CATALOG_DATABASE'),
+  USER getenv('CATALOG_USERNAME'),
+  PASSWORD getenv('CATALOG_PASSWORD')
+);
+CREATE SECRET storage_secret (
+  TYPE s3,
+  KEY_ID getenv('S3_ACCESS_KEY_ID'),
+  SECRET getenv('S3_SECRET_ACCESS_KEY'),
+  REGION getenv('S3_REGION'),
+  ENDPOINT getenv('S3_ENDPOINT'),
+  URL_STYLE CASE WHEN (getenv('S3_PATH_STYLE'))::BOOLEAN THEN 'path' ELSE 'vhost' END,
+  USE_SSL (getenv('S3_USE_SSL'))::BOOLEAN
+);
+ATTACH 'ducklake:postgres:' AS lake (
+  DATA_PATH getenv('DATA_PATH'),
+  META_SECRET 'catalog_secret',
+  METADATA_SCHEMA getenv('METADATA_SCHEMA'),
+  DATA_INLINING_ROW_LIMIT 0
+);
+SELECT count(*) AS snapshots FROM ducklake_snapshots('lake');`
+
+func connectionDetails(c *controller.Context) (controller.ConnectionDetails, error) {
+	secret := &corev1.Secret{}
+	if err := c.Get(secret, runtimeSecretName(c.Name())); err != nil {
+		return controller.ConnectionDetails{}, err
+	}
+	data := func(key string) string { return string(secret.Data[key]) }
+	extra := make(map[string]string, len(secret.Data))
+	for key, value := range secret.Data {
+		extra[key] = string(value)
+	}
+	extra["runtimeSecretName"] = secret.Name
+	return controller.ConnectionDetails{
+		Type:                 "ducklake",
+		Host:                 data("catalogHost"),
+		Port:                 data("catalogPort"),
+		Username:             data("catalogUsername"),
+		Password:             data("catalogPassword"),
+		URI:                  data("attachSpec"),
+		AdditionalProperties: extra,
+	}, nil
+}
+
+func envFromSecret(secret string, entries ...string) []corev1.EnvVar {
+	result := make([]corev1.EnvVar, 0, len(entries))
+	for _, entry := range entries {
+		name, key, _ := strings.Cut(entry, ":")
+		result = append(result, corev1.EnvVar{
+			Name: name,
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: secret},
+					Key:                  key,
+				},
+			},
+		})
+	}
+	return result
+}
+
+func randomPassword() (string, error) {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate role password: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func ptrTrue(value *bool) bool {
+	return value != nil && *value
+}
+
+func reclaimRole(retain bool) cnpgv1.DatabaseRoleReclaimPolicy {
+	if retain {
+		return cnpgv1.DatabaseRoleReclaimRetain
+	}
+	return cnpgv1.DatabaseRoleReclaimDelete
+}
+
+func reclaimDatabase(retain bool) cnpgv1.DatabaseReclaimPolicy {
+	if retain {
+		return cnpgv1.DatabaseReclaimRetain
+	}
+	return cnpgv1.DatabaseReclaimDelete
+}
+
+func roleResourceName(name string) string       { return name + "-catalog-role" }
+func databaseResourceName(name string) string   { return name + "-catalog" }
+func rolePasswordSecretName(name string) string { return name + "-catalog-password" }
+func runtimeSecretName(name string) string      { return name + "-ducklake-runtime" }
+func initializationJobName(name string) string  { return name + "-initialize" }
+
+func catalogHost(cluster, namespace string) string {
+	return fmt.Sprintf("%s-rw.%s.svc", cluster, namespace)
+}
+
+func postgresName(prefix, value string) string {
+	name := prefix + "_" + strings.NewReplacer("-", "_", ".", "_").Replace(strings.ToLower(value))
+	if len(name) <= 63 {
+		return name
+	}
+	sum := sha256.Sum256([]byte(value))
+	return fmt.Sprintf("%s_%x", name[:54], sum[:4])
+}

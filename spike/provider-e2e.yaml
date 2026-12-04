@@ -1,0 +1,53 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: lake-data-credentials
+  namespace: ducklake-spike
+type: Opaque
+stringData:
+  AWS_ACCESS_KEY_ID: ducklake
+  AWS_SECRET_ACCESS_KEY: ducklake-spike-secret
+---
+apiVersion: backup.openeverest.io/v1alpha1
+kind: BackupStorage
+metadata:
+  name: lake-data
+  namespace: ducklake-spike
+spec:
+  backupStorageClassRef:
+    name: s3
+  location:
+    objectStore:
+      bucket: lakehouse
+      prefix: provider
+  parameters:
+    region: us-east-1
+    endpointURL: http://seaweedfs.ducklake-spike.svc:8333
+    forcePathStyle: true
+    implementation: other
+  authentication:
+    mode: AccessKey
+    credentialsSecretRef:
+      name: lake-data-credentials
+---
+apiVersion: core.openeverest.io/v1alpha1
+kind: Instance
+metadata:
+  name: provider-lake
+  namespace: ducklake-spike
+spec:
+  providerRef:
+    name: ducklake
+  version: 1.0.0
+  topology:
+    type: default
+  components:
+    lakehouse:
+      type: ducklake
+      version: 1.5.6
+  parameters:
+    catalog:
+      cluster: catalog
+    storage:
+      name: lake-data
+    prefix: provider-lake
