@@ -1,76 +1,126 @@
 ---
-# Core lifecycle suite — skeleton.
-#
-# Ships with a single step that verifies the provider deployment is running.
-# The commented-out steps below show the recommended lifecycle test pattern;
-# enable and adapt them once your provider implements Sync/Status.
-#
-# For a complete example, see:
-# https://github.com/openeverest/provider-percona-server-mongodb/tree/main/test/integration/core
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:
   name: core
 spec:
-  description: |
-    Lifecycle of an Instance: create, simulate operator readiness, update,
-    and delete.
-
-  # Collect diagnostics when a step fails.
+  description: Full DuckLake Instance lifecycle through the OpenEverest reconciler.
   catch:
     - script:
-        content: kubectl -n $NAMESPACE get instance -o yaml
-    # TODO: also dump your operator-native CR, e.g.:
-    # - script:
-    #     content: kubectl -n $NAMESPACE get <operator-resource> -o yaml
+        content: |
+          kubectl -n $NAMESPACE get instance,cluster,databaserole,database,job,secret -o yaml
     - podLogs:
         namespace: provider-system
         selector: app.kubernetes.io/name=provider-ducklake
-        tail: 100
-
+        tail: 200
   steps:
     - name: provider-deployed
       try:
         - assert:
             file: 00-assert.yaml
 
-    # TODO: enable once your provider implements Sync().
-    # Applies an Instance and asserts the provider creates the
-    # operator-native CR with the expected spec.
-    # - name: create-instance
-    #   try:
-    #     - apply:
-    #         file: 10-create-instance.yaml
-    #     - assert:
-    #         file: 10-assert.yaml
+    - name: install-references
+      try:
+        - apply:
+            file: 01-references.yaml
+        - assert:
+            file: 01-assert.yaml
 
-    # TODO: enable once your provider implements Status().
-    # The operator is scaled to 0 in integration tests, so simulate it
-    # marking the cluster ready by patching the operator-native CR status,
-    # then assert the Instance reports phase Running.
-    # - name: instance-ready
-    #   try:
-    #     - script:
-    #         content: |
-    #           kubectl patch <operator-resource>/test-instance --subresource status -n $NAMESPACE \
-    #             -p '{"status":{"state":"ready"}}' --type=merge
-    #     - assert:
-    #         file: 11-assert.yaml
+    - name: create-instance
+      try:
+        - apply:
+            file: 10-create-instance.yaml
+        - assert:
+            file: 10-assert.yaml
 
-    # TODO: enable once your provider implements Cleanup().
-    # Deletes the Instance and waits for the provider to tear everything
-    # down. With the operator scaled to 0, you may need to clear finalizers
-    # on the operator-native CR (nothing processes them):
-    # - name: delete-instance
-    #   try:
-    #     - script:
-    #         content: |
-    #           kubectl -n $NAMESPACE delete instance/test-instance --wait=false
-    #           kubectl -n $NAMESPACE patch <operator-resource>/test-instance \
-    #             -p '{"metadata":{"finalizers":null}}' --type merge
-    #     - wait:
-    #         apiVersion: core.openeverest.io/v1alpha1
-    #         kind: Instance
-    #         name: test-instance
-    #         for:
-    #           deletion: {}
+    - name: reconcile-catalog
+      try:
+        - script:
+            content: |
+              for kind in databaserole database; do
+                name="$([ "$kind" = databaserole ] && echo test-instance-catalog-role || echo test-instance-catalog)"
+                kubectl patch "$kind/$name" -n "$NAMESPACE" --subresource status --type=merge \
+                  -p '{"status":{"applied":true}}'
+              done
+        - assert:
+            file: 11-assert.yaml
+
+    - name: initialization-complete
+      try:
+        - script:
+            content: |
+              kubectl patch job/test-instance-initialize -n "$NAMESPACE" --subresource status --type=merge \
+                -p '{"status":{"conditions":[{"type":"Complete","status":"True"}]}}'
+        - assert:
+            file: 12-assert.yaml
+
+    - name: repeated-reconcile-is-stable
+      try:
+        - script:
+            content: |
+              role_uid=$(kubectl get databaserole test-instance-catalog-role -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')
+              database_uid=$(kubectl get database test-instance-catalog -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')
+              job_uid=$(kubectl get job test-instance-initialize -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')
+              password=$(kubectl get secret test-instance-catalog-password -n "$NAMESPACE" -o jsonpath='{.data.password}')
+              kubectl annotate instance test-instance -n "$NAMESPACE" reconciliation-probe=stable --overwrite
+              sleep 5
+              test "$role_uid" = "$(kubectl get databaserole test-instance-catalog-role -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')"
+              test "$database_uid" = "$(kubectl get database test-instance-catalog -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')"
+              test "$job_uid" = "$(kubectl get job test-instance-initialize -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')"
+              test "$password" = "$(kubectl get secret test-instance-catalog-password -n "$NAMESPACE" -o jsonpath='{.data.password}')"
+
+    - name: provider-restart-is-stable
+      try:
+        - script:
+            content: |
+              job_uid=$(kubectl get job test-instance-initialize -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')
+              password=$(kubectl get secret test-instance-catalog-password -n "$NAMESPACE" -o jsonpath='{.data.password}')
+              kubectl rollout restart deployment/provider-ducklake -n provider-system
+              kubectl rollout status deployment/provider-ducklake -n provider-system --timeout=90s
+              sleep 5
+              test "$job_uid" = "$(kubectl get job test-instance-initialize -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')"
+              test "$password" = "$(kubectl get secret test-instance-catalog-password -n "$NAMESPACE" -o jsonpath='{.data.password}')"
+
+    - name: delete-instance
+      try:
+        - delete:
+            ref:
+              apiVersion: core.openeverest.io/v1alpha1
+              kind: Instance
+              name: test-instance
+        - wait:
+            apiVersion: core.openeverest.io/v1alpha1
+            kind: Instance
+            name: test-instance
+            for:
+              deletion: {}
+        - wait:
+            apiVersion: postgresql.cnpg.io/v1
+            kind: DatabaseRole
+            name: test-instance-catalog-role
+            for:
+              deletion: {}
+        - wait:
+            apiVersion: postgresql.cnpg.io/v1
+            kind: Database
+            name: test-instance-catalog
+            for:
+              deletion: {}
+
+    - name: retain-instance
+      try:
+        - apply:
+            file: 20-retain-instance.yaml
+        - assert:
+            file: 20-assert.yaml
+        - delete:
+            ref:
+              apiVersion: core.openeverest.io/v1alpha1
+              kind: Instance
+              name: retained-instance
+        - wait:
+            apiVersion: core.openeverest.io/v1alpha1
+            kind: Instance
+            name: retained-instance
+            for:
+              deletion: {}

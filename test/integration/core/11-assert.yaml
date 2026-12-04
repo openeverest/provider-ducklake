@@ -1,9 +1,25 @@
-# Expected outcome of the instance-ready step: once the operator-native CR
-# reports ready, the provider's Status() must surface phase Running on the
-# Instance.
-apiVersion: core.openeverest.io/v1alpha1
-kind: Instance
+apiVersion: batch/v1
+kind: Job
 metadata:
-  name: test-instance
-status:
-  phase: Running
+  name: test-instance-initialize
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      containers:
+        - name: initialize
+          image: duckdb/duckdb:1.5.6
+          env:
+            - name: DATA_PATH
+              valueFrom:
+                secretKeyRef:
+                  name: test-instance-ducklake-runtime
+                  key: dataPath
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: test-instance-ducklake-runtime
+data:
+  (storagePrefix != null): true
+  (catalogPassword != null): true
