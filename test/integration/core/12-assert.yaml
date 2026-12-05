@@ -26,6 +26,12 @@ data:
   storageScopedCredentials: dmVyaWZpZWQ=
   storageCredentialClass: cmVhZC1vbmx5
   storageCredentialSource: cmVmZXJlbmNlZC1zZWNyZXQ=
+  storageRecovery: dmVyaWZpZWQ=
+  recoveryContractVersion: djE=
+  recoveryMode: Y2F0YWxvZy1waXRyLXBsdXMtcmV0YWluZWQtb2JqZWN0cw==
+  recoveryState: dW5zdXBwb3J0ZWQ=
+  recoveryReason: Q2F0YWxvZ0luc3RhbmNlUmVmUmVxdWlyZWQ=
+  recoveryObjectRetention: cHJvdmlkZXItcmV0YWluLWFsbA==
   (attachSpec != null): true
   (healthObservedAt != null): true
   (dataPath != null): true

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
+	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -39,6 +40,7 @@ func New() *Provider {
 			batchv1.AddToScheme,
 			cnpgv1.AddToScheme,
 			backupv1alpha1.AddToScheme,
+			corev1alpha1.AddToScheme,
 		},
 		WatchConfigs: []controller.WatchConfig{
 			controller.WatchOwned(&cnpgv1.DatabaseRole{}),
@@ -56,6 +58,10 @@ func New() *Provider {
 			controller.WatchExternal(
 				&corev1.Secret{},
 				handler.EnqueueRequestsFromMapFunc(p.enqueueReferencedSecret),
+			),
+			controller.WatchExternal(
+				&corev1alpha1.Instance{},
+				handler.EnqueueRequestsFromMapFunc(p.enqueueReferencedCatalogInstance),
 			),
 		},
 	}
@@ -129,6 +135,13 @@ func (p *Provider) Status(c *controller.Context) (controller.Status, error) {
 			details.AdditionalProperties["catalogReachable"] = "verified"
 			details.AdditionalProperties["storageReachable"] = "verified"
 			details.AdditionalProperties["healthObservedAt"] = verifiedAt.Format(time.RFC3339)
+			recovery, err := recoveryDetails(c, desired)
+			if err != nil {
+				return controller.Status{}, err
+			}
+			for key, value := range recovery {
+				details.AdditionalProperties[key] = value
+			}
 			observeInstance(c, desired, true, verifiedAt.Unix())
 			return controller.ReadyWithConnectionDetails(details).WithAvailable(controller.Available), nil
 		}
@@ -156,4 +169,11 @@ func (p *Provider) enqueueReferencedStorage(_ context.Context, obj client.Object
 
 func (p *Provider) enqueueReferencedSecret(_ context.Context, obj client.Object) []reconcile.Request {
 	return p.references.requestsForSecret(objectKey(obj))
+}
+
+func (p *Provider) enqueueReferencedCatalogInstance(
+	_ context.Context,
+	obj client.Object,
+) []reconcile.Request {
+	return p.references.requestsForCatalogInstance(objectKey(obj))
 }
