@@ -120,7 +120,7 @@ func TestPostgresNameFitsIdentifierLimit(t *testing.T) {
 	}
 }
 
-func TestConnectionDetailsPublishesDuckLakeContract(t *testing.T) {
+func TestConnectionDetailsMatchesPluginEnvelope(t *testing.T) {
 	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
@@ -133,6 +133,9 @@ func TestConnectionDetailsPublishesDuckLakeContract(t *testing.T) {
 		},
 		Data: map[string][]byte{
 			"contractVersion":     []byte(connectionContractVersion),
+			"targetType":          []byte("ducklake"),
+			"capabilities":        []byte("read,write"),
+			"revision":            []byte("contract-revision"),
 			"attachSpec":          []byte("ATTACH 'ducklake:postgres:' AS lake"),
 			"catalogHost":         []byte("catalog-rw.team-a.svc"),
 			"catalogPort":         []byte("5432"),
@@ -170,6 +173,16 @@ func TestConnectionDetailsPublishesDuckLakeContract(t *testing.T) {
 	}
 	if details.AdditionalProperties["contractVersion"] != connectionContractVersion {
 		t.Fatalf("contractVersion = %q", details.AdditionalProperties["contractVersion"])
+	}
+	for key, want := range map[string]string{
+		"targetType":    connectionType,
+		"capabilities":  "read,write",
+		"revision":      "contract-revision",
+		"duckdbVersion": "1.5.6",
+	} {
+		if got := details.AdditionalProperties[key]; got != want {
+			t.Fatalf("%s = %q, want %q", key, got, want)
+		}
 	}
 	if _, exists := details.AdditionalProperties["internalOnly"]; exists {
 		t.Fatal("internal runtime Secret key leaked into the connection contract")
@@ -297,6 +310,56 @@ func TestResolveStorageCredentialClass(t *testing.T) {
 				t.Fatalf("credential class = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestStorageCredentialCapabilities(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		class storageCredentialClass
+		want  string
+	}{
+		{class: storageCredentialBootstrap, want: "read,write"},
+		{class: storageCredentialReadOnly, want: "read"},
+		{class: storageCredentialReadWrite, want: "read,write"},
+		{class: storageCredentialMaintenance, want: "read,write"},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.class), func(t *testing.T) {
+			t.Parallel()
+			if got := storageCredentialCapabilities(tt.class); got != tt.want {
+				t.Fatalf("capabilities = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestConnectionRevisionChangesWithCredentialRevision(t *testing.T) {
+	t.Parallel()
+
+	desired := &desiredLake{
+		image:              "duckdb/duckdb:1.5.6",
+		ducklakeVersion:    "1.5.6",
+		cluster:            "catalog",
+		database:           "ducklake_test",
+		role:               "ducklake_role_test",
+		metadataSchema:     "ducklake_test",
+		dataPath:           "s3://lakehouse/test/",
+		storageSecretRef:   "lake-credentials",
+		credentialRevision: "100",
+	}
+	base := connectionRevision(desired, "200")
+	desired.credentialRevision = "101"
+	storageRotated := connectionRevision(desired, "200")
+	desired.credentialRevision = "100"
+	catalogRotated := connectionRevision(desired, "201")
+
+	if base == storageRotated {
+		t.Fatal("storage credential rotation did not change contract revision")
+	}
+	if base == catalogRotated {
+		t.Fatal("catalog credential rotation did not change contract revision")
 	}
 }
 

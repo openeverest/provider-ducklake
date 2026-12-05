@@ -7,6 +7,9 @@ const (
 
 var requiredConnectionContractKeys = []string{
 	"contractVersion",
+	"targetType",
+	"capabilities",
+	"revision",
 	"attachSpec",
 	"catalogHost",
 	"catalogPort",

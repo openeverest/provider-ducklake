@@ -14,6 +14,9 @@ metadata:
   name: test-instance-conn
 data:
   contractVersion: djE=
+  targetType: ZHVja2xha2U=
+  capabilities: cmVhZCx3cml0ZQ==
+  (revision != null): true
   catalogReachable: dmVyaWZpZWQ=
   storageReachable: dmVyaWZpZWQ=
   storageBackend: b3RoZXI=

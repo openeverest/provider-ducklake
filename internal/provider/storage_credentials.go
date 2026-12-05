@@ -55,3 +55,10 @@ func resolveStorageCredentialClass(explicit, secretRef string) (storageCredentia
 	}
 	return class, nil
 }
+
+func storageCredentialCapabilities(class storageCredentialClass) string {
+	if class == storageCredentialReadOnly {
+		return "read"
+	}
+	return "read,write"
+}
