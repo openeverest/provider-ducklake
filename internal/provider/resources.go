@@ -20,26 +20,27 @@ import (
 )
 
 type desiredLake struct {
-	parameters       definition.Parameters
-	cluster          string
-	database         string
-	role             string
-	metadataSchema   string
-	prefix           string
-	dataPath         string
-	image            string
-	ducklakeVersion  string
-	storageEndpoint  string
-	storageRegion    string
-	storageAccessKey string
-	storageSecretKey string
-	storageSecretRef string
-	storageBucket    string
-	storageSSL       bool
-	storagePathStyle bool
-	storageBackend   storageCapabilities
-	credentialClass  storageCredentialClass
-	credentialSource storageCredentialSource
+	parameters         definition.Parameters
+	cluster            string
+	database           string
+	role               string
+	metadataSchema     string
+	prefix             string
+	dataPath           string
+	image              string
+	ducklakeVersion    string
+	storageEndpoint    string
+	storageRegion      string
+	storageAccessKey   string
+	storageSecretKey   string
+	storageSecretRef   string
+	storageBucket      string
+	storageSSL         bool
+	storagePathStyle   bool
+	storageBackend     storageCapabilities
+	credentialClass    storageCredentialClass
+	credentialSource   storageCredentialSource
+	credentialRevision string
 }
 
 func resolveDesired(c *controller.Context) (*desiredLake, error) {
@@ -99,6 +100,7 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 	storageAccessKey := credentials.AccessKeyID
 	storageSecretKey := credentials.SecretAccessKey
 	storageSecretRef := storage.Spec.Authentication.CredentialsSecretRef.Name
+	credentialRevision := ""
 	if credentialClass != storageCredentialBootstrap {
 		scoped := &corev1.Secret{}
 		if err := c.Get(scoped, params.Storage.CredentialSecretRef); err != nil {
@@ -117,6 +119,14 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 		}
 		credentialSource = storageCredentialSourceReferencedSecret
 		storageSecretRef = params.Storage.CredentialSecretRef
+		credentialRevision = scoped.ResourceVersion
+	} else {
+		bootstrap := &corev1.Secret{}
+		if err := c.Get(bootstrap, storageSecretRef); err != nil {
+			return nil, fmt.Errorf(
+				"get BackupStorage credential Secret %q: %w", storageSecretRef, err)
+		}
+		credentialRevision = bootstrap.ResourceVersion
 	}
 
 	component := c.Instance().Spec.Components[common.ComponentLakehouse]
@@ -136,26 +146,27 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 	}
 
 	return &desiredLake{
-		parameters:       params,
-		cluster:          cluster,
-		database:         database,
-		role:             role,
-		metadataSchema:   metadataSchema,
-		prefix:           objectPrefix,
-		dataPath:         fmt.Sprintf("s3://%s/%s/", storage.Spec.Location.ObjectStore.Bucket, objectPrefix),
-		image:            image,
-		ducklakeVersion:  component.Version,
-		storageEndpoint:  endpoint.HostPort(),
-		storageRegion:    s3.Region,
-		storageAccessKey: storageAccessKey,
-		storageSecretKey: storageSecretKey,
-		storageSecretRef: storageSecretRef,
-		storageBucket:    storage.Spec.Location.ObjectStore.Bucket,
-		storageSSL:       endpoint.Secure,
-		storagePathStyle: s3.ForcePathStyle,
-		storageBackend:   backend,
-		credentialClass:  credentialClass,
-		credentialSource: credentialSource,
+		parameters:         params,
+		cluster:            cluster,
+		database:           database,
+		role:               role,
+		metadataSchema:     metadataSchema,
+		prefix:             objectPrefix,
+		dataPath:           fmt.Sprintf("s3://%s/%s/", storage.Spec.Location.ObjectStore.Bucket, objectPrefix),
+		image:              image,
+		ducklakeVersion:    component.Version,
+		storageEndpoint:    endpoint.HostPort(),
+		storageRegion:      s3.Region,
+		storageAccessKey:   storageAccessKey,
+		storageSecretKey:   storageSecretKey,
+		storageSecretRef:   storageSecretRef,
+		storageBucket:      storage.Spec.Location.ObjectStore.Bucket,
+		storageSSL:         endpoint.Secure,
+		storagePathStyle:   s3.ForcePathStyle,
+		storageBackend:     backend,
+		credentialClass:    credentialClass,
+		credentialSource:   credentialSource,
+		credentialRevision: credentialRevision,
 	}, nil
 }
 
@@ -252,6 +263,9 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 	)
 	data := map[string][]byte{
 		"contractVersion":        []byte(connectionContractVersion),
+		"targetType":             []byte(connectionType),
+		"capabilities":           []byte(storageCredentialCapabilities(desired.credentialClass)),
+		"revision":               []byte(connectionRevision(desired, passwordSecret.ResourceVersion)),
 		"initializationRevision": []byte(initializationRevision(desired)),
 		"attachSpec":             []byte(attachSpec),
 		"catalogHost":            []byte(catalogHost(desired.cluster, c.Namespace())),
@@ -487,6 +501,16 @@ func initializationRevision(desired *desiredLake) string {
 		desired.dataPath,
 		initializationSQL,
 		connectionContractVersion,
+	}, "\x00")))
+	return hex.EncodeToString(sum[:6])
+}
+
+func connectionRevision(desired *desiredLake, catalogCredentialRevision string) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{
+		initializationRevision(desired),
+		desired.storageSecretRef,
+		desired.credentialRevision,
+		catalogCredentialRevision,
 	}, "\x00")))
 	return hex.EncodeToString(sum[:6])
 }

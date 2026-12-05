@@ -155,6 +155,9 @@ to a Secret containing:
 - `type=ducklake`
 - `host`, `port`, `username`, `password`
 - `contractVersion=v1`
+- `targetType=ducklake`
+- `capabilities=read,write` or `read`
+- `revision`
 - `attachSpec`
 - catalog database/schema values
 - S3 endpoint, region, bucket, prefix, and credentials
@@ -171,7 +174,7 @@ credential. Required keys are:
 
 | Keys | Sensitivity |
 | --- | --- |
-| `contractVersion`, `attachSpec` | non-sensitive |
+| `contractVersion`, `targetType`, `capabilities`, `revision`, `attachSpec` | non-sensitive |
 | `catalogHost`, `catalogPort`, `catalogDatabase`, `catalogUsername`, `metadataSchema` | non-sensitive |
 | `catalogPassword` | sensitive |
 | `dataPath`, `storageEndpoint`, `storageBucket`, `storagePrefix`, `storageUseSSL`, `storagePathStyle` | non-sensitive |
@@ -183,6 +186,14 @@ are backward-compatible; renames and removals require a new major contract
 version. Consumers should mount only the keys they need and never log the
 connection Secret.
 
+`targetType`, `capabilities`, and `revision` form the common plugin envelope.
+`capabilities` follows the selected storage credential class: bootstrap,
+read-write, and maintenance advertise `read,write`; read-only advertises
+`read`. `revision` incorporates the initialization revision and the resource
+versions of the active catalog and storage credential Secrets, so endpoint
+rollouts observe both compatibility and credential changes without exposing
+credential material.
+
 After initialization, the provider also publishes `catalogReachable` and
 `storageReachable` as `verified`, plus `healthObservedAt`. These fields have
 snapshot semantics: the completed Job proved both paths for that revision at
@@ -191,9 +202,9 @@ the timestamp shown. They are not continuous network probes.
 The canonical `attachSpec` is a complete DuckDB statement with SQL-escaped
 data paths. Consumers are still responsible for creating the referenced
 catalog and S3 DuckDB Secrets from the supplied credentials before executing
-it. The current `v1` contract contains the `BackupStorage` access key because
-that is the only credential-capability primitive available today; scoped
-consumer credentials are tracked separately from this contract.
+it. Non-bootstrap consumers receive only the explicitly referenced scoped
+credential while the provider tracks its source and class in the public
+diagnostic fields.
 
 ## Scope
 
