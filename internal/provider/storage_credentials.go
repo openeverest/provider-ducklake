@@ -37,7 +37,10 @@ func validStorageCredentialClass(class storageCredentialClass) bool {
 	}
 }
 
-func resolveStorageCredentialClass(explicit, secretRef string) (storageCredentialClass, error) {
+func resolveStorageCredentialClass(
+	explicit, secretRef string,
+	backend storageCapabilities,
+) (storageCredentialClass, error) {
 	class := storageCredentialClass(explicit)
 	if class == "" {
 		class = storageCredentialBootstrap
@@ -52,6 +55,10 @@ func resolveStorageCredentialClass(explicit, secretRef string) (storageCredentia
 	if class != storageCredentialBootstrap && secretRef == "" {
 		return "", fmt.Errorf(
 			"credential class %q requires credentialSecretRef", class)
+	}
+	if class != storageCredentialBootstrap && backend.ScopedCredentials != capabilityVerified {
+		return "", fmt.Errorf(
+			"backend %q does not have verified scoped credential support", backend.Name)
 	}
 	return class, nil
 }

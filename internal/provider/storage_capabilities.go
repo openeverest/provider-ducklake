@@ -62,7 +62,7 @@ var storageSupportMatrix = map[string]storageCapabilities{
 		PrefixIsolation:   capabilityUnknown,
 		Versioning:        capabilityUnknown,
 		DeleteMarkers:     capabilityUnknown,
-		ScopedCredentials: capabilityVerified,
+		ScopedCredentials: capabilityUnknown,
 		Recovery:          capabilityUnknown,
 	},
 	backendGCS: {
@@ -80,7 +80,7 @@ var storageSupportMatrix = map[string]storageCapabilities{
 		PrefixIsolation:   capabilityVerified,
 		Versioning:        capabilityUnknown,
 		DeleteMarkers:     capabilityUnknown,
-		ScopedCredentials: capabilityUnknown,
+		ScopedCredentials: capabilityVerified,
 		Recovery:          capabilityUnknown,
 	},
 	backendOther: {

@@ -92,7 +92,10 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 		return nil, fmt.Errorf("validate BackupStorage %q backend: %w", params.Storage.Name, err)
 	}
 	credentialClass, err := resolveStorageCredentialClass(
-		params.Storage.CredentialClass, params.Storage.CredentialSecretRef)
+		params.Storage.CredentialClass,
+		params.Storage.CredentialSecretRef,
+		backend,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("validate BackupStorage %q credentials: %w", params.Storage.Name, err)
 	}

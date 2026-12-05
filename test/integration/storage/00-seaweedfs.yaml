@@ -25,6 +25,14 @@ stringData:
 apiVersion: v1
 kind: Secret
 metadata:
+  name: seaweedfs-lake-a-readonly-credentials
+stringData:
+  AWS_ACCESS_KEY_ID: lake-a-readonly
+  AWS_SECRET_ACCESS_KEY: lake-a-readonly-secret-key
+---
+apiVersion: v1
+kind: Secret
+metadata:
   name: seaweedfs-s3-config
 stringData:
   s3.json: |
@@ -41,6 +49,14 @@ stringData:
           "actions": [
             "Read:backups/provider-conformance/lake-a/*",
             "Write:backups/provider-conformance/lake-a/*",
+            "List:backups/provider-conformance/lake-a"
+          ]
+        },
+        {
+          "name": "lake-a-readonly",
+          "credentials": [{"accessKey": "lake-a-readonly", "secretKey": "lake-a-readonly-secret-key"}],
+          "actions": [
+            "Read:backups/provider-conformance/lake-a/*",
             "List:backups/provider-conformance/lake-a"
           ]
         },

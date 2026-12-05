@@ -136,8 +136,8 @@ spec:
       try:
         - script:
             content: |
-              kubectl patch secret/lake-data-credentials -n "$NAMESPACE" --type=merge \
-                -p '{"stringData":{"AWS_ACCESS_KEY_ID":"rotated-access-key"}}'
+              kubectl patch secret/lake-data-readonly-credentials -n "$NAMESPACE" --type=merge \
+                -p '{"stringData":{"AWS_ACCESS_KEY_ID":"rotated-readonly-access-key"}}'
         - assert:
             file: 13-assert.yaml
 
@@ -156,7 +156,7 @@ spec:
             ref:
               apiVersion: v1
               kind: Secret
-              name: lake-data-credentials
+              name: lake-data-readonly-credentials
         - assert:
             file: 14-assert.yaml
         - apply:
