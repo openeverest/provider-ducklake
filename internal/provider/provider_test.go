@@ -299,7 +299,8 @@ func TestResolveStorageCredentialClass(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := resolveStorageCredentialClass(tt.explicit, tt.secretRef)
+			backend := storageSupportMatrix[backendSeaweedFS]
+			got, err := resolveStorageCredentialClass(tt.explicit, tt.secretRef, backend)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("expected credential class resolution to fail")
@@ -313,6 +314,19 @@ func TestResolveStorageCredentialClass(t *testing.T) {
 				t.Fatalf("credential class = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestResolveStorageCredentialClassRejectsUnverifiedBackend(t *testing.T) {
+	t.Parallel()
+
+	_, err := resolveStorageCredentialClass(
+		string(storageCredentialReadOnly),
+		"lake-readonly",
+		storageSupportMatrix[backendOther],
+	)
+	if err == nil || !strings.Contains(err.Error(), "does not have verified scoped credential support") {
+		t.Fatalf("error = %v", err)
 	}
 }
 

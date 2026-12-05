@@ -3,4 +3,4 @@ kind: Secret
 metadata:
   name: test-instance-ducklake-runtime
 data:
-  storageAccessKeyId: cm90YXRlZC1hY2Nlc3Mta2V5
+  storageAccessKeyId: cm90YXRlZC1yZWFkb25seS1hY2Nlc3Mta2V5

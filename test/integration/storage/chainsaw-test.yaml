@@ -97,3 +97,15 @@ spec:
             for:
               condition:
                 name: Failed
+
+    - name: scoped-readonly-write-is-denied
+      try:
+        - apply:
+            file: 33-scoped-readonly-denied.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: seaweedfs-scoped-readonly-write-denied
+            for:
+              condition:
+                name: Failed

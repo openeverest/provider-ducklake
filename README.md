@@ -95,10 +95,13 @@ For a non-bootstrap class, set `storage.credentialSecretRef` to a same-namespace
 Secret that has been provisioned with `AWS_ACCESS_KEY_ID` and
 `AWS_SECRET_ACCESS_KEY` under the requested least-privilege policy. The
 provider watches and publishes those referenced credentials instead of the
-BackupStorage administration credential. It does not silently infer that the
-referenced policy is correct: credential issuance and policy audit remain the
-responsibility of the storage control plane until a backend-specific issuer is
-implemented.
+BackupStorage administration credential. Non-bootstrap classes are accepted
+only when the concrete storage backend has verified scoped-credential support;
+unknown or unverified backends fail reconciliation rather than claiming that
+their policy is isolated. The provider does not silently infer that a referenced
+policy is correct: credential issuance and policy audit remain the responsibility
+of the storage control plane. Currently SeaweedFS is the verified backend for
+externally provisioned scoped credentials.
 
 See [examples/](examples/) and the generated contract in
 [definition/](definition/).
