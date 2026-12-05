@@ -17,6 +17,7 @@ data:
   targetType: ZHVja2xha2U=
   capabilities: cmVhZCx3cml0ZQ==
   (revision != null): true
+  (startupSQL != null): true
   catalogReachable: dmVyaWZpZWQ=
   storageReachable: dmVyaWZpZWQ=
   storageBackend: b3RoZXI=

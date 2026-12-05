@@ -261,11 +261,13 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 		sqlStringLiteral(desired.dataPath),
 		desired.metadataSchema,
 	)
+	startupSQL := buildStartupSQL(desired, attachSpec)
 	data := map[string][]byte{
 		"contractVersion":        []byte(connectionContractVersion),
 		"targetType":             []byte(connectionType),
 		"capabilities":           []byte(storageCredentialCapabilities(desired.credentialClass)),
 		"revision":               []byte(connectionRevision(desired, passwordSecret.ResourceVersion)),
+		"startupSQL":             []byte(startupSQL),
 		"initializationRevision": []byte(initializationRevision(desired)),
 		"attachSpec":             []byte(attachSpec),
 		"catalogHost":            []byte(catalogHost(desired.cluster, c.Namespace())),
@@ -295,6 +297,7 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 		"storageRecovery":         []byte(desired.storageBackend.Recovery.String()),
 		"duckdbVersion":           []byte(desired.ducklakeVersion),
 	}
+
 	secret := &corev1.Secret{
 		ObjectMeta: c.ObjectMeta(runtimeSecretName(c.Name())),
 		Type:       corev1.SecretTypeOpaque,
@@ -304,6 +307,51 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 		return fmt.Errorf("apply DuckLake runtime secret: %w", err)
 	}
 	return nil
+}
+
+func buildStartupSQL(_ *desiredLake, attachSpec string) string {
+	secretValue := func(key string) string {
+		return fmt.Sprintf(
+			"(SELECT content FROM read_text('/var/run/plugin-duckdb/connection/%s'))",
+			key)
+	}
+	return fmt.Sprintf(`INSTALL httpfs;
+INSTALL postgres;
+INSTALL ducklake;
+LOAD httpfs;
+LOAD postgres;
+LOAD ducklake;
+CREATE SECRET catalog_secret (
+  TYPE postgres,
+  HOST %s,
+  PORT (%s)::INTEGER,
+  DATABASE %s,
+  USER %s,
+  PASSWORD %s
+);
+CREATE SECRET storage_secret (
+  TYPE s3,
+  KEY_ID %s,
+  SECRET %s,
+  REGION %s,
+  ENDPOINT %s,
+  URL_STYLE CASE WHEN (%s)::BOOLEAN THEN 'path' ELSE 'vhost' END,
+  USE_SSL (%s)::BOOLEAN
+);
+%s;`,
+		secretValue("catalogHost"),
+		secretValue("catalogPort"),
+		secretValue("catalogDatabase"),
+		secretValue("catalogUsername"),
+		secretValue("catalogPassword"),
+		secretValue("storageAccessKeyId"),
+		secretValue("storageSecretAccess"),
+		secretValue("storageRegion"),
+		secretValue("storageEndpoint"),
+		secretValue("storagePathStyle"),
+		secretValue("storageUseSSL"),
+		attachSpec,
+	)
 }
 
 func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
