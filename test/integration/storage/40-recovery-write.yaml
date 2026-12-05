@@ -1,0 +1,54 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ducklake-recovery-write
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: duckdb
+          image: duckdb/duckdb:1.5.6
+          command:
+            - duckdb
+            - -bail
+            - -c
+            - |
+              INSTALL httpfs;
+              INSTALL postgres;
+              INSTALL ducklake;
+              LOAD httpfs;
+              LOAD postgres;
+              LOAD ducklake;
+              CREATE SECRET catalog_secret (
+                TYPE postgres,
+                HOST 'ducklake-catalog',
+                PORT 5432,
+                DATABASE 'ducklake',
+                USER 'postgres',
+                PASSWORD 'ducklake-catalog-password'
+              );
+              CREATE SECRET storage_secret (
+                TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'), SECRET getenv('S3_SECRET_ACCESS_KEY'),
+                REGION 'us-east-1', ENDPOINT 'seaweedfs:8333', URL_STYLE 'path', USE_SSL false
+              );
+              ATTACH 'ducklake:postgres:' AS lake (
+                DATA_PATH 's3://backups/provider-conformance/recovery/',
+                META_SECRET 'catalog_secret',
+                METADATA_SCHEMA 'ducklake_recovery_probe',
+                DATA_INLINING_ROW_LIMIT 0
+              );
+              CREATE TABLE lake.recovery_probe (lake_value BIGINT);
+              INSERT INTO lake.recovery_probe VALUES (4242);
+          env:
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: seaweedfs-lake-a-credentials
+                  key: AWS_ACCESS_KEY_ID
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: seaweedfs-lake-a-credentials
+                  key: AWS_SECRET_ACCESS_KEY

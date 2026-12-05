@@ -81,7 +81,7 @@ var storageSupportMatrix = map[string]storageCapabilities{
 		Versioning:        capabilityUnknown,
 		DeleteMarkers:     capabilityUnknown,
 		ScopedCredentials: capabilityVerified,
-		Recovery:          capabilityUnknown,
+		Recovery:          capabilityVerified,
 	},
 	backendOther: {
 		Name:              backendOther,

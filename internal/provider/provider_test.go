@@ -481,7 +481,7 @@ func TestReferenceIndexMapsOnlyAffectedInstances(t *testing.T) {
 	t.Parallel()
 
 	p := New()
-	analytics := instanceWithParameters(`{"catalog":{"cluster":"catalog-a"},"storage":{"name":"lake-a"}}`)
+	analytics := instanceWithParameters(`{"catalog":{"instanceRef":"catalog-a"},"storage":{"name":"lake-a"}}`)
 	analytics.Name = "analytics"
 	analytics.Namespace = "team-a"
 	warehouse := instanceWithParameters(`{"catalog":{"cluster":"catalog-b"},"storage":{"name":"lake-b"}}`)
@@ -519,6 +519,9 @@ func TestReferenceIndexMapsOnlyAffectedInstances(t *testing.T) {
 	}
 
 	assertRequests(p.enqueueReferencedCluster(t.Context(), &cnpgv1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "catalog-a", Namespace: "team-a"},
+	}), "analytics")
+	assertRequests(p.enqueueReferencedCatalogInstance(t.Context(), &corev1alpha1.Instance{
 		ObjectMeta: metav1.ObjectMeta{Name: "catalog-a", Namespace: "team-a"},
 	}), "analytics")
 	assertRequests(p.enqueueReferencedStorage(t.Context(), &backupv1alpha1.BackupStorage{
