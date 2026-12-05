@@ -1,0 +1,99 @@
+---
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: storage
+spec:
+  description: SeaweedFS path-style and prefix-isolation conformance for DuckLake data files.
+  catch:
+    - script:
+        content: |
+          kubectl -n $NAMESPACE get deployment,service,pvc,job,pod,secret -o yaml
+    - podLogs:
+        namespace: $NAMESPACE
+        selector: app=seaweedfs
+        tail: 200
+  steps:
+    - name: install-seaweedfs
+      try:
+        - apply:
+            file: 00-seaweedfs.yaml
+        - wait:
+            apiVersion: apps/v1
+            kind: Deployment
+            name: seaweedfs
+            for:
+              condition:
+                name: Available
+
+    - name: write-separated-prefixes
+      try:
+        - apply:
+            file: 10-write.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: ducklake-storage-write
+            for:
+              condition:
+                name: Complete
+
+    - name: read-prefix-a-concurrently
+      try:
+        - apply:
+            file: 20-read-a.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: ducklake-storage-read-a
+            for:
+              condition:
+                name: Complete
+
+    - name: read-prefix-b
+      try:
+        - apply:
+            file: 21-read-b.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: ducklake-storage-read-b
+            for:
+              condition:
+                name: Complete
+
+    - name: scoped-writes
+      try:
+        - apply:
+            file: 30-scoped-write.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: seaweedfs-scoped-write
+            for:
+              condition:
+                name: Complete
+
+    - name: scoped-read
+      try:
+        - apply:
+            file: 31-scoped-read.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: seaweedfs-scoped-read
+            for:
+              condition:
+                name: Complete
+
+    - name: scoped-cross-prefix-access-is-denied
+      try:
+        - apply:
+            file: 32-scoped-denied.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: seaweedfs-scoped-cross-prefix-denied
+            for:
+              condition:
+                name: Failed

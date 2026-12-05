@@ -51,4 +51,24 @@ type CatalogReference struct {
 type StorageReference struct {
 	// Name is the BackupStorage in the Instance namespace.
 	Name string `json:"name"`
+
+	// Backend identifies the concrete S3-compatible implementation when the
+	// BackupStorage class reports implementation=other. It must not contradict
+	// a concrete implementation reported by the BackupStorage.
+	// +optional
+	Backend string `json:"backend,omitempty"`
+
+	// CredentialClass requests the least-privileged storage credential the
+	// provider should publish. Bootstrap is the default and uses the referenced
+	// BackupStorage credential. A class that is not supported by the concrete
+	// backend is rejected rather than silently weakened.
+	// +optional
+	CredentialClass string `json:"credentialClass,omitempty"`
+
+	// CredentialSecretRef names a same-namespace Secret containing explicitly
+	// provisioned AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY credentials for
+	// the selected non-bootstrap class. Bootstrap always uses the
+	// BackupStorage credential.
+	// +optional
+	CredentialSecretRef string `json:"credentialSecretRef,omitempty"`
 }

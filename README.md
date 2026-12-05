@@ -83,8 +83,47 @@ spec:
 Use `catalog.cluster` when integrating directly with CloudNativePG. Database,
 role, schema, and prefix names can be overridden.
 
+The optional `storage.backend` identifies a concrete backend when a
+`BackupStorage` reports the generic S3 implementation `other` (for example,
+`seaweedfs`). For named S3 implementations such as `aws` or `minio`, the value
+is derived and an explicit value must match.
+
+`storage.credentialClass` selects `bootstrap`, `read-only`, `read-write`, or
+`maintenance`. The default is `bootstrap`, which accurately represents the
+referenced BackupStorage credential and does not claim narrower privileges.
+For a non-bootstrap class, set `storage.credentialSecretRef` to a same-namespace
+Secret that has been provisioned with `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY` under the requested least-privilege policy. The
+provider watches and publishes those referenced credentials instead of the
+BackupStorage administration credential. It does not silently infer that the
+referenced policy is correct: credential issuance and policy audit remain the
+responsibility of the storage control plane until a backend-specific issuer is
+implemented.
+
 See [examples/](examples/) and the generated contract in
 [definition/](definition/).
+
+## Object storage capabilities
+
+The provider records conservative, explicit capabilities in the connection
+contract. `unknown` means the provider has not certified that guarantee and
+must not be interpreted as supported. `verified` means a repeatable lifecycle
+probe exists in this repository.
+
+| Backend | Basic lifecycle | Prefix isolation | Versioning / delete markers | Scoped credentials | Recovery |
+| --- | --- | --- | --- | --- | --- |
+| AWS S3 | unknown | unknown | unknown | unknown | unknown |
+| MinIO | unknown | unknown | unknown | unknown | unknown |
+| Ceph | unknown | unknown | unknown | unknown | unknown |
+| GCS S3 interoperability | unknown | unknown | unknown | unknown | unknown |
+| SeaweedFS | verified | verified | unknown | verified for externally provisioned Secrets | unknown |
+| Generic `other` | unknown | unknown | unknown | unknown | unknown |
+
+Only capability-marked operations are promised. In particular, `verified`
+basic lifecycle or prefix isolation does **not** imply versioning, credential
+scoping, or point-in-time recovery. The Batch 1 conformance suite expands this
+matrix; an unsupported or unverified capability must remain explicit rather
+than falling back silently.
 
 ## Version and rotation behavior
 

@@ -13,6 +13,7 @@ spec:
       cluster: catalog
     storage:
       name: lake-data
+      backend: other
     retainData: true
   components:
     lakehouse:

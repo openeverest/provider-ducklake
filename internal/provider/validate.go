@@ -45,6 +45,40 @@ func (p *Provider) Validate(in controller.ValidationInput) controller.Validation
 	if params.Storage.Name == "" {
 		errs = append(errs, field.Required(parametersPath.Child("storage", "name"), "BackupStorage name is required"))
 	}
+	if _, ok := storageSupportMatrix[params.Storage.Backend]; params.Storage.Backend != "" && !ok {
+		errs = append(errs, field.NotSupported(
+			parametersPath.Child("storage", "backend"),
+			params.Storage.Backend,
+			[]string{backendAWS, backendMinIO, backendCeph, backendGCS, backendSeaweedFS, backendOther},
+		))
+	}
+	if params.Storage.CredentialClass != "" && !validStorageCredentialClass(storageCredentialClass(params.Storage.CredentialClass)) {
+		errs = append(errs, field.NotSupported(
+			parametersPath.Child("storage", "credentialClass"),
+			params.Storage.CredentialClass,
+			[]string{
+				string(storageCredentialBootstrap),
+				string(storageCredentialReadOnly),
+				string(storageCredentialReadWrite),
+				string(storageCredentialMaintenance),
+			},
+		))
+	}
+	credentialClass := storageCredentialClass(params.Storage.CredentialClass)
+	if credentialClass == "" {
+		credentialClass = storageCredentialBootstrap
+	}
+	credentialClassValid := validStorageCredentialClass(credentialClass)
+	if credentialClassValid && credentialClass == storageCredentialBootstrap && params.Storage.CredentialSecretRef != "" {
+		errs = append(errs, field.Forbidden(
+			parametersPath.Child("storage", "credentialSecretRef"),
+			"credentialSecretRef requires a non-bootstrap credential class"))
+	}
+	if credentialClassValid && credentialClass != storageCredentialBootstrap && params.Storage.CredentialSecretRef == "" {
+		errs = append(errs, field.Required(
+			parametersPath.Child("storage", "credentialSecretRef"),
+			"non-bootstrap credential classes require a scoped credential Secret"))
+	}
 	validatePostgresIdentifier(params.MetadataSchema, catalogPath.Child("metadataSchema"), errsAppend(&errs))
 	validatePostgresIdentifier(params.Catalog.Database, catalogPath.Child("database"), errsAppend(&errs))
 	validatePostgresIdentifier(params.Catalog.Role, catalogPath.Child("role"), errsAppend(&errs))
@@ -69,6 +103,19 @@ func (p *Provider) Validate(in controller.ValidationInput) controller.Validation
 			}
 			if old.Storage.Name != params.Storage.Name {
 				errs = append(errs, field.Forbidden(immutablePath.Child("storage", "name"), "storage reference is immutable"))
+			}
+			if old.Storage.Backend != params.Storage.Backend {
+				errs = append(errs, field.Forbidden(immutablePath.Child("storage", "backend"), "storage backend is immutable"))
+			}
+			if old.Storage.CredentialClass != params.Storage.CredentialClass {
+				errs = append(errs, field.Forbidden(
+					immutablePath.Child("storage", "credentialClass"),
+					"storage credential class is immutable"))
+			}
+			if old.Storage.CredentialSecretRef != params.Storage.CredentialSecretRef {
+				errs = append(errs, field.Forbidden(
+					immutablePath.Child("storage", "credentialSecretRef"),
+					"storage credential Secret is immutable"))
 			}
 			if old.MetadataSchema != params.MetadataSchema {
 				errs = append(errs, field.Forbidden(immutablePath.Child("metadataSchema"), "metadata schema is immutable"))
@@ -110,7 +157,7 @@ func (p *Provider) ValidateReferences(c *controller.Context) (field.ErrorList, e
 			field.Invalid(field.NewPath("spec", "parameters"), nil, err.Error()),
 		}, nil
 	}
-	p.references.rememberParameters(c, &params, "")
+	p.references.rememberParameters(c, &params, params.Storage.CredentialSecretRef)
 
 	desired, err := resolveDesired(c)
 	if err != nil {
@@ -124,7 +171,11 @@ func (p *Provider) ValidateReferences(c *controller.Context) (field.ErrorList, e
 			field.NotFound(field.NewPath("spec", "parameters", "storage", "name"), params.Storage.Name),
 		}, nil
 	}
-	p.references.rememberParameters(c, &params, storage.Spec.Authentication.CredentialsSecretRef.Name)
+	credentialSecretRef := storage.Spec.Authentication.CredentialsSecretRef.Name
+	if params.Storage.CredentialSecretRef != "" {
+		credentialSecretRef = params.Storage.CredentialSecretRef
+	}
+	p.references.rememberParameters(c, &params, credentialSecretRef)
 	if !storage.DeletionTimestamp.IsZero() {
 		return field.ErrorList{
 			field.Invalid(field.NewPath("spec", "parameters", "storage", "name"), params.Storage.Name,

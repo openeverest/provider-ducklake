@@ -37,6 +37,9 @@ type desiredLake struct {
 	storageBucket    string
 	storageSSL       bool
 	storagePathStyle bool
+	storageBackend   storageCapabilities
+	credentialClass  storageCredentialClass
+	credentialSource storageCredentialSource
 }
 
 func resolveDesired(c *controller.Context) (*desiredLake, error) {
@@ -83,6 +86,38 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 	}
 	storagePrefix := strings.Trim(storage.Spec.Location.ObjectStore.Prefix, "/")
 	objectPrefix := path.Join(storagePrefix, prefix)
+	backend, err := resolveStorageBackend(params.Storage.Backend, s3)
+	if err != nil {
+		return nil, fmt.Errorf("validate BackupStorage %q backend: %w", params.Storage.Name, err)
+	}
+	credentialClass, err := resolveStorageCredentialClass(
+		params.Storage.CredentialClass, params.Storage.CredentialSecretRef)
+	if err != nil {
+		return nil, fmt.Errorf("validate BackupStorage %q credentials: %w", params.Storage.Name, err)
+	}
+	credentialSource := storageCredentialSourceBackupStorage
+	storageAccessKey := credentials.AccessKeyID
+	storageSecretKey := credentials.SecretAccessKey
+	storageSecretRef := storage.Spec.Authentication.CredentialsSecretRef.Name
+	if credentialClass != storageCredentialBootstrap {
+		scoped := &corev1.Secret{}
+		if err := c.Get(scoped, params.Storage.CredentialSecretRef); err != nil {
+			return nil, fmt.Errorf(
+				"get scoped storage credential Secret %q: %w",
+				params.Storage.CredentialSecretRef, err)
+		}
+		storageAccessKey = string(scoped.Data[storageCredentialAccessKey])
+		storageSecretKey = string(scoped.Data[storageCredentialSecretKey])
+		if storageAccessKey == "" || storageSecretKey == "" {
+			return nil, fmt.Errorf(
+				"scoped storage credential Secret %q must contain %q and %q",
+				params.Storage.CredentialSecretRef,
+				storageCredentialAccessKey,
+				storageCredentialSecretKey)
+		}
+		credentialSource = storageCredentialSourceReferencedSecret
+		storageSecretRef = params.Storage.CredentialSecretRef
+	}
 
 	component := c.Instance().Spec.Components[common.ComponentLakehouse]
 	spec, err := c.ProviderSpec()
@@ -112,12 +147,15 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 		ducklakeVersion:  component.Version,
 		storageEndpoint:  endpoint.HostPort(),
 		storageRegion:    s3.Region,
-		storageAccessKey: credentials.AccessKeyID,
-		storageSecretKey: credentials.SecretAccessKey,
-		storageSecretRef: storage.Spec.Authentication.CredentialsSecretRef.Name,
+		storageAccessKey: storageAccessKey,
+		storageSecretKey: storageSecretKey,
+		storageSecretRef: storageSecretRef,
 		storageBucket:    storage.Spec.Location.ObjectStore.Bucket,
 		storageSSL:       endpoint.Secure,
 		storagePathStyle: s3.ForcePathStyle,
+		storageBackend:   backend,
+		credentialClass:  credentialClass,
+		credentialSource: credentialSource,
 	}, nil
 }
 
@@ -231,7 +269,17 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 		"storageSecretAccess":    []byte(desired.storageSecretKey),
 		"storageUseSSL":          []byte(fmt.Sprint(desired.storageSSL)),
 		"storagePathStyle":       []byte(fmt.Sprint(desired.storagePathStyle)),
-		"duckdbVersion":          []byte(desired.ducklakeVersion),
+		"storageBackend":         []byte(desired.storageBackend.Name),
+		"storageBasicOperations": []byte(desired.storageBackend.BasicOperations.String()),
+		"storagePrefixIsolation": []byte(desired.storageBackend.PrefixIsolation.String()),
+		"storageVersioning":      []byte(desired.storageBackend.Versioning.String()),
+		"storageDeleteMarkers":   []byte(desired.storageBackend.DeleteMarkers.String()),
+		"storageScopedCredentials": []byte(
+			desired.storageBackend.ScopedCredentials.String()),
+		"storageCredentialClass":  []byte(desired.credentialClass),
+		"storageCredentialSource": []byte(desired.credentialSource),
+		"storageRecovery":         []byte(desired.storageBackend.Recovery.String()),
+		"duckdbVersion":           []byte(desired.ducklakeVersion),
 	}
 	secret := &corev1.Secret{
 		ObjectMeta: c.ObjectMeta(runtimeSecretName(c.Name())),

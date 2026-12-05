@@ -14,6 +14,7 @@ import (
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
 	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
+	s3class "github.com/openeverest/openeverest/v2/backupstorageclasses/s3"
 	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
 	"github.com/openeverest/provider-ducklake/definition"
 )
@@ -55,6 +56,39 @@ func TestValidate(t *testing.T) {
 			name:   "immutable storage",
 			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"new"}}`,
 			old:    `{"catalog":{"cluster":"catalog"},"storage":{"name":"old"}}`,
+			want:   1,
+		},
+		{
+			name:   "immutable storage backend",
+			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","backend":"minio"}}`,
+			old:    `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","backend":"aws"}}`,
+			want:   1,
+		},
+		{
+			name:   "unknown credential class",
+			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialClass":"owner"}}`,
+			want:   1,
+		},
+		{
+			name:   "scoped class requires secret",
+			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialClass":"read-only"}}`,
+			want:   1,
+		},
+		{
+			name:   "bootstrap cannot name secret",
+			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialSecretRef":"scoped"}}`,
+			want:   1,
+		},
+		{
+			name:   "immutable credential class",
+			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialClass":"read-write","credentialSecretRef":"scoped"}}`,
+			old:    `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialClass":"read-only","credentialSecretRef":"scoped"}}`,
+			want:   1,
+		},
+		{
+			name:   "immutable credential secret",
+			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialClass":"read-only","credentialSecretRef":"new"}}`,
+			old:    `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialClass":"read-only","credentialSecretRef":"old"}}`,
 			want:   1,
 		},
 	}
@@ -173,6 +207,107 @@ func TestSQLStringLiteralEscapesAttachPaths(t *testing.T) {
 	want := "'s3://bucket/team''s-lake/'"
 	if got != want {
 		t.Fatalf("sqlStringLiteral() = %q, want %q", got, want)
+	}
+}
+
+func TestResolveStorageBackend(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		explicit string
+		impl     s3class.Implementation
+		want     string
+		wantErr  bool
+	}{
+		{name: "derive aws", impl: s3class.ImplementationAWS, want: backendAWS},
+		{name: "derive minio", impl: s3class.ImplementationMinIO, want: backendMinIO},
+		{name: "identify seaweedfs generic endpoint", explicit: backendSeaweedFS, impl: s3class.ImplementationOther, want: backendSeaweedFS},
+		{name: "conflicting implementation", explicit: backendMinIO, impl: s3class.ImplementationAWS, wantErr: true},
+		{name: "unknown override", explicit: "custom", impl: s3class.ImplementationOther, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := resolveStorageBackend(tt.explicit, s3class.Parameters{Implementation: tt.impl})
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected backend resolution to fail")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Name != tt.want {
+				t.Fatalf("backend = %q, want %q", got.Name, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolveStorageCredentialClass(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		explicit  string
+		secretRef string
+		want      storageCredentialClass
+		wantErr   bool
+	}{
+		{name: "default is explicit bootstrap", want: storageCredentialBootstrap},
+		{
+			name:     "read-only requires referenced secret",
+			explicit: string(storageCredentialReadOnly),
+			wantErr:  true,
+		},
+		{
+			name:      "referenced scoped read-only",
+			explicit:  string(storageCredentialReadOnly),
+			secretRef: "lake-readonly",
+			want:      storageCredentialReadOnly,
+		},
+		{
+			name:      "unknown class",
+			explicit:  "owner",
+			secretRef: "lake-owner",
+			wantErr:   true,
+		},
+		{
+			name:      "bootstrap rejects secret",
+			secretRef: "source",
+			wantErr:   true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := resolveStorageCredentialClass(tt.explicit, tt.secretRef)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected credential class resolution to fail")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Fatalf("credential class = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidateRejectsUnknownStorageBackend(t *testing.T) {
+	t.Parallel()
+
+	input := controller.ValidationInput{Instance: instanceWithParameters(
+		`{"catalog":{"instanceRef":"postgres"},"storage":{"name":"lake","backend":"custom"}}`,
+	)}
+	if got := len((&Provider{}).Validate(input).Errors); got != 1 {
+		t.Fatalf("validation errors = %d, want 1", got)
 	}
 }
 

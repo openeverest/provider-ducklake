@@ -15,6 +15,7 @@ spec:
       role: finance_ducklake
     storage:
       name: seaweedfs-s3
+      backend: seaweedfs
     metadataSchema: finance_lake
     prefix: teams/finance
     retainData: true
