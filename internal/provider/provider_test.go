@@ -374,8 +374,11 @@ func TestStartupSQLUsesMountedSecretFiles(t *testing.T) {
 	for _, expected := range []string{
 		"INSTALL ducklake",
 		"LOAD ducklake",
+		"SET VARIABLE catalog_password =",
 		"/var/run/plugin-duckdb/connection/catalogPassword",
+		"PASSWORD getvariable('catalog_password')",
 		"/var/run/plugin-duckdb/connection/storageSecretAccess",
+		"SECRET getvariable('storage_secret_access')",
 		attach + ";",
 	} {
 		if !strings.Contains(sql, expected) {
@@ -386,6 +389,9 @@ func TestStartupSQLUsesMountedSecretFiles(t *testing.T) {
 		if strings.Contains(sql, secret) {
 			t.Fatalf("startup SQL contains credential value %q", secret)
 		}
+	}
+	if strings.Contains(sql, "SECRET (SELECT") || strings.Contains(sql, "PASSWORD (SELECT") {
+		t.Fatal("startup SQL places subqueries in DuckDB Secret parameters")
 	}
 }
 

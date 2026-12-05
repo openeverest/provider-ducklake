@@ -310,10 +310,13 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 }
 
 func buildStartupSQL(_ *desiredLake, attachSpec string) string {
-	secretValue := func(key string) string {
+	secretVariable := func(variable, key string) string {
 		return fmt.Sprintf(
-			"(SELECT content FROM read_text('/var/run/plugin-duckdb/connection/%s'))",
-			key)
+			"SET VARIABLE %s = (SELECT trim(content) FROM read_text('/var/run/plugin-duckdb/connection/%s'));",
+			variable, key)
+	}
+	secretValue := func(variable string) string {
+		return fmt.Sprintf("getvariable('%s')", variable)
 	}
 	return fmt.Sprintf(`INSTALL httpfs;
 INSTALL postgres;
@@ -321,6 +324,17 @@ INSTALL ducklake;
 LOAD httpfs;
 LOAD postgres;
 LOAD ducklake;
+%s
+%s
+%s
+%s
+%s
+%s
+%s
+%s
+%s
+%s
+%s
 CREATE SECRET catalog_secret (
   TYPE postgres,
   HOST %s,
@@ -339,17 +353,28 @@ CREATE SECRET storage_secret (
   USE_SSL (%s)::BOOLEAN
 );
 %s;`,
-		secretValue("catalogHost"),
-		secretValue("catalogPort"),
-		secretValue("catalogDatabase"),
-		secretValue("catalogUsername"),
-		secretValue("catalogPassword"),
-		secretValue("storageAccessKeyId"),
-		secretValue("storageSecretAccess"),
-		secretValue("storageRegion"),
-		secretValue("storageEndpoint"),
-		secretValue("storagePathStyle"),
-		secretValue("storageUseSSL"),
+		secretVariable("catalog_host", "catalogHost"),
+		secretVariable("catalog_port", "catalogPort"),
+		secretVariable("catalog_database", "catalogDatabase"),
+		secretVariable("catalog_username", "catalogUsername"),
+		secretVariable("catalog_password", "catalogPassword"),
+		secretVariable("storage_access_key_id", "storageAccessKeyId"),
+		secretVariable("storage_secret_access", "storageSecretAccess"),
+		secretVariable("storage_region", "storageRegion"),
+		secretVariable("storage_endpoint", "storageEndpoint"),
+		secretVariable("storage_path_style", "storagePathStyle"),
+		secretVariable("storage_use_ssl", "storageUseSSL"),
+		secretValue("catalog_host"),
+		secretValue("catalog_port"),
+		secretValue("catalog_database"),
+		secretValue("catalog_username"),
+		secretValue("catalog_password"),
+		secretValue("storage_access_key_id"),
+		secretValue("storage_secret_access"),
+		secretValue("storage_region"),
+		secretValue("storage_endpoint"),
+		secretValue("storage_path_style"),
+		secretValue("storage_use_ssl"),
 		attachSpec,
 	)
 }
