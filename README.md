@@ -158,6 +158,7 @@ to a Secret containing:
 - `targetType=ducklake`
 - `capabilities=read,write` or `read`
 - `revision`
+- `startupSQL`
 - `attachSpec`
 - catalog database/schema values
 - S3 endpoint, region, bucket, prefix, and credentials
@@ -174,7 +175,7 @@ credential. Required keys are:
 
 | Keys | Sensitivity |
 | --- | --- |
-| `contractVersion`, `targetType`, `capabilities`, `revision`, `attachSpec` | non-sensitive |
+| `contractVersion`, `targetType`, `capabilities`, `revision`, `startupSQL`, `attachSpec` | non-sensitive |
 | `catalogHost`, `catalogPort`, `catalogDatabase`, `catalogUsername`, `metadataSchema` | non-sensitive |
 | `catalogPassword` | sensitive |
 | `dataPath`, `storageEndpoint`, `storageBucket`, `storagePrefix`, `storageUseSSL`, `storagePathStyle` | non-sensitive |
@@ -193,6 +194,13 @@ read-write, and maintenance advertise `read,write`; read-only advertises
 versions of the active catalog and storage credential Secrets, so endpoint
 rollouts observe both compatibility and credential changes without exposing
 credential material.
+
+`startupSQL` is the provider-owned DuckLake adapter program. It installs and
+loads the required extensions, creates catalog and S3 DuckDB Secrets, and
+executes the canonical attach. Sensitive values are read at runtime from the
+mounted connection Secret under
+`/var/run/plugin-duckdb/connection`; credentials are not embedded in the SQL
+or copied into endpoint environment/status.
 
 After initialization, the provider also publishes `catalogReachable` and
 `storageReachable` as `verified`, plus `healthObservedAt`. These fields have

@@ -10,6 +10,7 @@ var requiredConnectionContractKeys = []string{
 	"targetType",
 	"capabilities",
 	"revision",
+	"startupSQL",
 	"attachSpec",
 	"catalogHost",
 	"catalogPort",

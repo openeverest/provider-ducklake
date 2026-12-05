@@ -2,6 +2,7 @@ package provider
 
 import (
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -136,6 +137,7 @@ func TestConnectionDetailsMatchesPluginEnvelope(t *testing.T) {
 			"targetType":          []byte("ducklake"),
 			"capabilities":        []byte("read,write"),
 			"revision":            []byte("contract-revision"),
+			"startupSQL":          []byte("LOAD ducklake;"),
 			"attachSpec":          []byte("ATTACH 'ducklake:postgres:' AS lake"),
 			"catalogHost":         []byte("catalog-rw.team-a.svc"),
 			"catalogPort":         []byte("5432"),
@@ -178,6 +180,7 @@ func TestConnectionDetailsMatchesPluginEnvelope(t *testing.T) {
 		"targetType":    connectionType,
 		"capabilities":  "read,write",
 		"revision":      "contract-revision",
+		"startupSQL":    "LOAD ducklake;",
 		"duckdbVersion": "1.5.6",
 	} {
 		if got := details.AdditionalProperties[key]; got != want {
@@ -360,6 +363,29 @@ func TestConnectionRevisionChangesWithCredentialRevision(t *testing.T) {
 	}
 	if base == catalogRotated {
 		t.Fatal("catalog credential rotation did not change contract revision")
+	}
+}
+
+func TestStartupSQLUsesMountedSecretFiles(t *testing.T) {
+	t.Parallel()
+
+	attach := "ATTACH 'ducklake:postgres:' AS lake (DATA_PATH 's3://backups/team/')"
+	sql := buildStartupSQL(&desiredLake{}, attach)
+	for _, expected := range []string{
+		"INSTALL ducklake",
+		"LOAD ducklake",
+		"/var/run/plugin-duckdb/connection/catalogPassword",
+		"/var/run/plugin-duckdb/connection/storageSecretAccess",
+		attach + ";",
+	} {
+		if !strings.Contains(sql, expected) {
+			t.Fatalf("startup SQL does not contain %q:\n%s", expected, sql)
+		}
+	}
+	for _, secret := range []string{"catalog-password-value", "storage-secret-value"} {
+		if strings.Contains(sql, secret) {
+			t.Fatalf("startup SQL contains credential value %q", secret)
+		}
 	}
 }
 
