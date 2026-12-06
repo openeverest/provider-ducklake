@@ -60,8 +60,8 @@ type StorageReference struct {
 
 	// CredentialClass requests the least-privileged storage credential the
 	// provider should publish. Bootstrap is the default and uses the referenced
-	// BackupStorage credential. A class that is not supported by the concrete
-	// backend is rejected rather than silently weakened.
+	// BackupStorage credential. Non-bootstrap classes require a concrete backend
+	// with verified scoped-credential support and are otherwise rejected.
 	// +optional
 	CredentialClass string `json:"credentialClass,omitempty"`
 

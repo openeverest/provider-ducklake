@@ -6,6 +6,14 @@ stringData:
   AWS_ACCESS_KEY_ID: test-access-key
   AWS_SECRET_ACCESS_KEY: test-secret-key
 ---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: lake-data-readonly-credentials
+stringData:
+  AWS_ACCESS_KEY_ID: test-readonly-access-key
+  AWS_SECRET_ACCESS_KEY: test-readonly-secret-key
+---
 apiVersion: backup.openeverest.io/v1alpha1
 kind: BackupStorage
 metadata:

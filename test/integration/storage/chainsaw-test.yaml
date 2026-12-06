@@ -13,6 +13,10 @@ spec:
         namespace: $NAMESPACE
         selector: app=seaweedfs
         tail: 200
+    - podLogs:
+        namespace: $NAMESPACE
+        selector: app=ducklake-catalog
+        tail: 200
   steps:
     - name: install-seaweedfs
       try:
@@ -22,6 +26,13 @@ spec:
             apiVersion: apps/v1
             kind: Deployment
             name: seaweedfs
+            for:
+              condition:
+                name: Available
+        - wait:
+            apiVersion: apps/v1
+            kind: Deployment
+            name: ducklake-catalog
             for:
               condition:
                 name: Available
@@ -97,3 +108,39 @@ spec:
             for:
               condition:
                 name: Failed
+
+    - name: scoped-readonly-write-is-denied
+      try:
+        - apply:
+            file: 33-scoped-readonly-denied.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: seaweedfs-scoped-readonly-write-denied
+            for:
+              condition:
+                name: Failed
+
+    - name: write-ducklake-recovery-probe
+      try:
+        - apply:
+            file: 40-recovery-write.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: ducklake-recovery-write
+            for:
+              condition:
+                name: Complete
+
+    - name: restore-catalog-and-read-retained-data
+      try:
+        - apply:
+            file: 41-recovery-restore.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: ducklake-recovery-restore
+            for:
+              condition:
+                name: Complete

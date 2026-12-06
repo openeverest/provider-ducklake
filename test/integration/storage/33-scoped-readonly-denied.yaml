@@ -1,0 +1,37 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seaweedfs-scoped-readonly-write-denied
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: duckdb
+          image: duckdb/duckdb:1.5.6
+          command:
+            - duckdb
+            - -bail
+            - -c
+            - |
+              INSTALL httpfs;
+              LOAD httpfs;
+              CREATE SECRET storage_secret (
+                TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'), SECRET getenv('S3_SECRET_ACCESS_KEY'),
+                REGION 'us-east-1', ENDPOINT 'seaweedfs:8333', URL_STYLE 'path', USE_SSL false
+              );
+              COPY (SELECT 99::BIGINT AS lake_value)
+                TO 's3://backups/provider-conformance/lake-a/readonly-denied.parquet'
+                (FORMAT PARQUET);
+          env:
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: seaweedfs-lake-a-readonly-credentials
+                  key: AWS_ACCESS_KEY_ID
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: seaweedfs-lake-a-readonly-credentials
+                  key: AWS_SECRET_ACCESS_KEY

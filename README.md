@@ -95,10 +95,13 @@ For a non-bootstrap class, set `storage.credentialSecretRef` to a same-namespace
 Secret that has been provisioned with `AWS_ACCESS_KEY_ID` and
 `AWS_SECRET_ACCESS_KEY` under the requested least-privilege policy. The
 provider watches and publishes those referenced credentials instead of the
-BackupStorage administration credential. It does not silently infer that the
-referenced policy is correct: credential issuance and policy audit remain the
-responsibility of the storage control plane until a backend-specific issuer is
-implemented.
+BackupStorage administration credential. Non-bootstrap classes are accepted
+only when the concrete storage backend has verified scoped-credential support;
+unknown or unverified backends fail reconciliation rather than claiming that
+their policy is isolated. The provider does not silently infer that a referenced
+policy is correct: credential issuance and policy audit remain the responsibility
+of the storage control plane. Currently SeaweedFS is the verified backend for
+externally provisioned scoped credentials.
 
 See [examples/](examples/) and the generated contract in
 [definition/](definition/).
@@ -116,7 +119,7 @@ probe exists in this repository.
 | MinIO | unknown | unknown | unknown | unknown | unknown |
 | Ceph | unknown | unknown | unknown | unknown | unknown |
 | GCS S3 interoperability | unknown | unknown | unknown | unknown | unknown |
-| SeaweedFS | verified | verified | unknown | verified for externally provisioned Secrets | unknown |
+| SeaweedFS | verified | verified | unknown | verified for externally provisioned Secrets | verified for provider-retained objects |
 | Generic `other` | unknown | unknown | unknown | unknown | unknown |
 
 Only capability-marked operations are promised. In particular, `verified`
@@ -124,6 +127,40 @@ basic lifecycle or prefix isolation does **not** imply versioning, credential
 scoping, or point-in-time recovery. The Batch 1 conformance suite expands this
 matrix; an unsupported or unverified capability must remain explicit rather
 than falling back silently.
+
+## Recovery contract
+
+DuckLake recovery joins two independently managed facts:
+
+1. The referenced PostgreSQL `catalog.instanceRef` must report a contiguous
+   PITR window through its OpenEverest `status.backup.storages[].pitr` status.
+2. Every Parquet object referenced by that catalog window must still exist in
+   the configured prefix.
+
+The provider never expires DuckLake snapshots or deletes object files. For a
+backend with verified recovery support, the connection Secret reports
+`recoveryState=configured` with the oldest and latest catalog restore times,
+the selected catalog backup storage, and
+`recoveryObjectRetention=provider-retain-all`. SeaweedFS is currently the only
+verified retained-object backend, proven by restoring a catalog database and
+reading the DuckLake table through the restored metadata.
+
+`configured` means the provider's retention policy and the catalog's reported
+window are compatible. It is not a continuous integrity probe: missing or
+corrupt objects are not repaired and invalidate the contract for that restore.
+This is catalog PITR plus provider-retained objects, not a promise of arbitrary
+object-store rollback. Object versioning and delete-marker support remain
+separate capabilities. Buckets with external lifecycle rules, manual deletion,
+cross-prefix corruption, or provider cleanup that removes referenced files are
+outside this guarantee. A direct `catalog.cluster` reference is also
+unsupported for recovery status because the provider cannot observe its
+OpenEverest PITR window. Such configurations remain usable but publish an
+explicit unsupported recovery contract.
+
+No automatic GC or snapshot expiry may be added while its oldest candidate
+object predates the reported catalog recovery window. Cleanup work must
+therefore remain blocked on the recovery contract and revalidate every
+referenced object before deletion.
 
 ## Version and rotation behavior
 
@@ -182,10 +219,10 @@ credential. Required keys are:
 | `storageAccessKeyId`, `storageSecretAccess` | sensitive |
 | `duckdbVersion` | non-sensitive |
 
-`storageRegion` and `initializationRevision` are optional. Contract additions
-are backward-compatible; renames and removals require a new major contract
-version. Consumers should mount only the keys they need and never log the
-connection Secret.
+`storageRegion`, storage capability fields, initialization metadata, and the
+`recovery*` fields are optional. Contract additions are backward-compatible;
+renames and removals require a new major contract version. Consumers should
+mount only the keys they need and never log the connection Secret.
 
 `targetType`, `capabilities`, and `revision` form the common plugin envelope.
 `capabilities` follows the selected storage credential class: bootstrap,

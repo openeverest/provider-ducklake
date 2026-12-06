@@ -15,16 +15,24 @@ metadata:
 data:
   contractVersion: djE=
   targetType: ZHVja2xha2U=
-  capabilities: cmVhZCx3cml0ZQ==
+  capabilities: cmVhZA==
   (revision != null): true
   (startupSQL != null): true
   catalogReachable: dmVyaWZpZWQ=
   storageReachable: dmVyaWZpZWQ=
-  storageBackend: b3RoZXI=
-  storageBasicOperations: dW5rbm93bg==
-  storagePrefixIsolation: dW5rbm93bg==
-  storageCredentialClass: Ym9vdHN0cmFw
+  storageBackend: c2Vhd2VlZGZz
+  storageBasicOperations: dmVyaWZpZWQ=
+  storagePrefixIsolation: dmVyaWZpZWQ=
+  storageScopedCredentials: dmVyaWZpZWQ=
+  storageCredentialClass: cmVhZC1vbmx5
+  storageCredentialSource: cmVmZXJlbmNlZC1zZWNyZXQ=
+  storageRecovery: dmVyaWZpZWQ=
+  recoveryContractVersion: djE=
+  recoveryMode: Y2F0YWxvZy1waXRyLXBsdXMtcmV0YWluZWQtb2JqZWN0cw==
+  recoveryState: dW5zdXBwb3J0ZWQ=
+  recoveryReason: Q2F0YWxvZ0luc3RhbmNlUmVmUmVxdWlyZWQ=
+  recoveryObjectRetention: cHJvdmlkZXItcmV0YWluLWFsbA==
   (attachSpec != null): true
   (healthObservedAt != null): true
   (dataPath != null): true
-  (storageAccessKeyId != null): true
+  storageAccessKeyId: dGVzdC1yZWFkb25seS1hY2Nlc3Mta2V5

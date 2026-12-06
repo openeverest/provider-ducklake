@@ -13,7 +13,9 @@ spec:
       cluster: catalog
     storage:
       name: lake-data
-      backend: other
+      backend: seaweedfs
+      credentialClass: read-only
+      credentialSecretRef: lake-data-readonly-credentials
     retainData: false
   components:
     lakehouse:

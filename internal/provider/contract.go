@@ -44,4 +44,13 @@ var optionalConnectionContractKeys = []string{
 	"storageCredentialClass",
 	"storageCredentialSource",
 	"storageRecovery",
+	"recoveryContractVersion",
+	"recoveryMode",
+	"recoveryState",
+	"recoveryReason",
+	"recoveryMessage",
+	"recoveryCatalogStorage",
+	"recoveryEarliestTime",
+	"recoveryLatestTime",
+	"recoveryObjectRetention",
 }
