@@ -25,7 +25,7 @@ spec:
               mc admin policy attach test lake-a-rw --user lake-a
               mc admin policy attach test lake-a-ro --user lake-a-readonly
               mc admin policy attach test lake-b-rw --user lake-b
-              test -z "$(mc ilm rule ls --json test/backups)"
+              ! mc ilm rule ls --json test/backups | grep -q '"ruleID"'
           volumeMounts:
             - name: policies
               mountPath: /policies

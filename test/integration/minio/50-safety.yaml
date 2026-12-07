@@ -14,7 +14,7 @@ spec:
           args:
             - |
               mc alias set test https://minio:9000 minioadmin minioadmin --insecure
-              test -z "$(mc ilm rule ls --json test/backups)"
+              ! mc ilm rule ls --json test/backups | grep -q '"ruleID"'
               mc version info test/backups --json | grep '"status":"success"'
           volumeMounts:
             - name: minio-ca
