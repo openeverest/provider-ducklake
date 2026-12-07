@@ -30,7 +30,16 @@ spec:
             - name: policies
               mountPath: /policies
               readOnly: true
+            - name: minio-ca
+              mountPath: /root/.mc/certs/CAs
+              readOnly: true
       volumes:
         - name: policies
           configMap:
             name: minio-policies
+        - name: minio-ca
+          secret:
+            secretName: minio-tls
+            items:
+              - key: tls.crt
+                path: minio.crt

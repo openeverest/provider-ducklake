@@ -31,6 +31,15 @@ spec:
           volumeMounts:
             - name: work
               mountPath: /work
+            - name: minio-ca
+              mountPath: /root/.mc/certs/CAs
+              readOnly: true
       volumes:
         - name: work
           emptyDir: {}
+        - name: minio-ca
+          secret:
+            secretName: minio-tls
+            items:
+              - key: tls.crt
+                path: minio.crt

@@ -16,3 +16,14 @@ spec:
               mc alias set test https://minio:9000 minioadmin minioadmin --insecure
               test -z "$(mc ilm rule ls --json test/backups)"
               mc version info test/backups --json | grep '"status":"success"'
+          volumeMounts:
+            - name: minio-ca
+              mountPath: /root/.mc/certs/CAs
+              readOnly: true
+      volumes:
+        - name: minio-ca
+          secret:
+            secretName: minio-tls
+            items:
+              - key: tls.crt
+                path: minio.crt
