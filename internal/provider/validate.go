@@ -13,6 +13,8 @@ import (
 	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
 	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
 	"github.com/openeverest/provider-ducklake/definition"
 )
 
@@ -192,6 +194,11 @@ func (p *Provider) ValidateReferences(c *controller.Context) (field.ErrorList, e
 
 	cluster := &cnpgv1.Cluster{}
 	if err := c.Get(cluster, desired.cluster); err != nil {
+		if apierrors.IsNotFound(err) &&
+			c.Instance().Spec.DataSource != nil &&
+			desired.cluster == recoveryCatalogInstanceName(c.Name()) {
+			return nil, nil
+		}
 		return field.ErrorList{
 			field.NotFound(field.NewPath("spec", "parameters", "catalog"), desired.cluster),
 		}, nil

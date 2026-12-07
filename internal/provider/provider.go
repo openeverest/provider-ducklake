@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
@@ -18,6 +19,7 @@ import (
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
 
+	"github.com/openeverest/provider-ducklake/definition/backupclasses"
 	"github.com/openeverest/provider-ducklake/internal/common"
 )
 
@@ -65,6 +67,7 @@ func New() *Provider {
 			),
 		},
 	}
+	p.SetShippedBackupClasses(backupclasses.Shipped())
 	return p
 }
 
@@ -73,6 +76,17 @@ func New() *Provider {
 func (p *Provider) Sync(c *controller.Context) error {
 	l := log.FromContext(c.Context())
 	l.Info("syncing lakehouse", "name", c.Name())
+
+	dataSource, err := c.ReconcileDataSource()
+	if err != nil {
+		return fmt.Errorf("reconcile data source: %w", err)
+	}
+	if !dataSource.Done {
+		return nil
+	}
+	if dataSource.State == controller.DataSourceStateFailed {
+		return nil
+	}
 
 	desired, err := resolveDesired(c)
 	if err != nil {
@@ -103,6 +117,16 @@ func (p *Provider) Sync(c *controller.Context) error {
 // Status reports readiness from the initialization Job and publishes the
 // provider-independent connection contract consumed by compute and ETL.
 func (p *Provider) Status(c *controller.Context) (controller.Status, error) {
+	if c.Instance().Spec.DataSource != nil {
+		dataSource := c.GetDataSourceStatus()
+		if dataSource == nil || !dataSource.Done {
+			return controller.Restoring("recovering the DuckLake catalog"), nil
+		}
+		if dataSource.State == controller.DataSourceStateFailed {
+			return controller.Failed(dataSource.Message), nil
+		}
+	}
+
 	desired, err := resolveDesired(c)
 	if err != nil {
 		return controller.Status{}, err

@@ -15,6 +15,7 @@ import (
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
 	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
+	"github.com/openeverest/openeverest/v2/backupstorageclasses"
 	s3class "github.com/openeverest/openeverest/v2/backupstorageclasses/s3"
 	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
 	"github.com/openeverest/provider-ducklake/definition"
@@ -116,8 +117,28 @@ func TestPostgresNameFitsIdentifierLimit(t *testing.T) {
 	if len(name) > 63 {
 		t.Fatalf("name length = %d, want <= 63: %q", len(name), name)
 	}
+
 	if !postgresIdentifier.MatchString(name) {
 		t.Fatalf("name is not a PostgreSQL identifier: %q", name)
+	}
+}
+
+func TestDuckDBEndpointOmitsSchemeDefaultPorts(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		endpoint backupstorageclasses.Endpoint
+		want     string
+	}{
+		{backupstorageclasses.Endpoint{Host: "s3.example.test", Port: 80}, "s3.example.test"},
+		{backupstorageclasses.Endpoint{Host: "s3.example.test", Port: 443, Secure: true}, "s3.example.test"},
+		{backupstorageclasses.Endpoint{Host: "s3.example.test", Port: 8333}, "s3.example.test:8333"},
+		{backupstorageclasses.Endpoint{Host: "2001:db8::1", Port: 8333}, "[2001:db8::1]:8333"},
+	}
+	for _, tt := range tests {
+		if got := duckdbEndpoint(tt.endpoint); got != tt.want {
+			t.Fatalf("duckdbEndpoint(%+v) = %q, want %q", tt.endpoint, got, tt.want)
+		}
 	}
 }
 

@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
+	"github.com/openeverest/openeverest/v2/backupstorageclasses"
 	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -49,6 +51,50 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 		return nil, fmt.Errorf("decode lakehouse parameters: %w", err)
 	}
 
+	var recovery *recoveryManifest
+	if c.Instance().Spec.DataSource != nil {
+		var err error
+		recovery, err = recoveryManifestForInstance(c)
+		if err != nil {
+			return nil, err
+		}
+		if params.Storage.Name != recovery.StorageName {
+			return nil, fmt.Errorf(
+				"recovery requires BackupStorage %q used by the source lakehouse, got %q",
+				recovery.StorageName, params.Storage.Name)
+		}
+		if params.Catalog.Database != "" &&
+			params.Catalog.Database != recovery.Database {
+			return nil, fmt.Errorf(
+				"recovery requires catalog database %q, got %q",
+				recovery.Database, params.Catalog.Database)
+		}
+		if params.Catalog.Role != "" && params.Catalog.Role != recovery.Role {
+			return nil, fmt.Errorf(
+				"recovery requires catalog role %q, got %q",
+				recovery.Role, params.Catalog.Role)
+		}
+		if params.MetadataSchema != "" &&
+			params.MetadataSchema != recovery.MetadataSchema {
+			return nil, fmt.Errorf(
+				"recovery requires metadata schema %q, got %q",
+				recovery.MetadataSchema, params.MetadataSchema)
+		}
+		if prefix := strings.Trim(params.Prefix, "/"); prefix != "" &&
+			prefix != recovery.ParameterPrefix {
+			return nil, fmt.Errorf(
+				"recovery requires the source object prefix parameter %q, got %q",
+				recovery.ParameterPrefix, prefix)
+		}
+		params.Catalog = definition.CatalogReference{
+			InstanceRef: recoveryCatalogInstanceName(c.Name()),
+			Database:    recovery.Database,
+			Role:        recovery.Role,
+		}
+		params.MetadataSchema = recovery.MetadataSchema
+		params.Prefix = recovery.Prefix
+	}
+
 	cluster := params.Catalog.Cluster
 	if cluster == "" {
 		cluster = params.Catalog.InstanceRef
@@ -87,6 +133,9 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 	}
 	storagePrefix := strings.Trim(storage.Spec.Location.ObjectStore.Prefix, "/")
 	objectPrefix := path.Join(storagePrefix, prefix)
+	if recovery != nil {
+		objectPrefix = recovery.Prefix
+	}
 	backend, err := resolveStorageBackend(params.Storage.Backend, s3)
 	if err != nil {
 		return nil, fmt.Errorf("validate BackupStorage %q backend: %w", params.Storage.Name, err)
@@ -133,19 +182,33 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 	}
 
 	component := c.Instance().Spec.Components[common.ComponentLakehouse]
-	spec, err := c.ProviderSpec()
-	if err != nil {
-		return nil, err
-	}
 	image := component.Image
-	if image == "" && component.Version != "" {
-		image = controller.GetImageForVersion(spec, common.ComponentLakehouse, component.Version)
-	}
 	if image == "" {
-		image = controller.GetDefaultImageForComponent(spec, common.ComponentLakehouse)
+		spec, err := c.ProviderSpec()
+		if err != nil {
+			return nil, err
+		}
+		if component.Version != "" {
+			image = controller.GetImageForVersion(
+				spec, common.ComponentLakehouse, component.Version)
+		}
+		if image == "" {
+			image = controller.GetDefaultImageForComponent(
+				spec, common.ComponentLakehouse)
+		}
 	}
 	if image == "" {
 		return nil, fmt.Errorf("no DuckDB image is configured for component %q", common.ComponentLakehouse)
+	}
+	if recovery != nil && component.Version != recovery.ComponentVersion {
+		return nil, fmt.Errorf(
+			"recovery requires DuckLake component version %q, got %q",
+			recovery.ComponentVersion, component.Version)
+	}
+	if recovery != nil && image != recovery.ComponentImage {
+		return nil, fmt.Errorf(
+			"recovery requires DuckDB image %q, got %q",
+			recovery.ComponentImage, image)
 	}
 
 	return &desiredLake{
@@ -158,7 +221,7 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 		dataPath:           fmt.Sprintf("s3://%s/%s/", storage.Spec.Location.ObjectStore.Bucket, objectPrefix),
 		image:              image,
 		ducklakeVersion:    component.Version,
-		storageEndpoint:    endpoint.HostPort(),
+		storageEndpoint:    duckdbEndpoint(endpoint),
 		storageRegion:      s3.Region,
 		storageAccessKey:   storageAccessKey,
 		storageSecretKey:   storageSecretKey,
@@ -171,6 +234,22 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 		credentialSource:   credentialSource,
 		credentialRevision: credentialRevision,
 	}, nil
+}
+
+func duckdbEndpoint(endpoint backupstorageclasses.Endpoint) string {
+	if endpoint.Secure && endpoint.Port == 443 ||
+		!endpoint.Secure && endpoint.Port == 80 {
+		return endpoint.Host
+	}
+	return endpoint.HostPort()
+}
+
+func resolveDesiredForInstance(
+	c *controller.Context,
+	instance *corev1alpha1.Instance,
+) (*desiredLake, error) {
+	return resolveDesired(controller.NewContext(
+		c.Context(), c.Client(), instance, common.ProviderName))
 }
 
 func ensureCatalogResources(c *controller.Context, desired *desiredLake) error {
@@ -602,4 +681,14 @@ func postgresName(prefix, value string) string {
 	}
 	sum := sha256.Sum256([]byte(value))
 	return fmt.Sprintf("%s_%x", name[:54], sum[:4])
+}
+
+func boundedName(base, suffix string) string {
+	maxBaseLength := 63 - len(suffix)
+	if len(base) <= maxBaseLength {
+		return base + suffix
+	}
+	sum := sha256.Sum256([]byte(base))
+	trimmed := strings.TrimRight(base[:maxBaseLength-9], "-")
+	return fmt.Sprintf("%s-%x%s", trimmed, sum[:4], suffix)
 }

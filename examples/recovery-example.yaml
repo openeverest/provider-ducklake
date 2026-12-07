@@ -1,0 +1,48 @@
+# The referenced catalog Instance must enable backup to catalog-s3.
+apiVersion: backup.openeverest.io/v1alpha1
+kind: Backup
+metadata:
+  name: finance-lake-before-migration
+spec:
+  origin:
+    type: Instance
+    instanceRef:
+      name: finance-lake
+  classRef:
+    name: ducklake
+  storageRef:
+    name: catalog-s3
+  deletionPolicy: Retain
+---
+apiVersion: core.openeverest.io/v1alpha1
+kind: Instance
+metadata:
+  name: finance-lake-restored
+spec:
+  providerRef:
+    name: ducklake
+  version: 1.0.0
+  topology:
+    type: default
+  dataSource:
+    type: Backup
+    backup:
+      backupRef:
+        name: finance-lake-before-migration
+  backup:
+    enabled: true
+    classRef:
+      name: ducklake
+    storages:
+      - storageRef:
+          name: catalog-s3
+  parameters:
+    # Recovery derives the catalog identity and retained object prefix from the
+    # source Backup; this value describes the source catalog dependency.
+    catalog:
+      instanceRef: finance-catalog
+    storage:
+      name: lake-data
+  components:
+    lakehouse:
+      version: 1.5.6
