@@ -16,12 +16,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/openeverest/provider-ducklake/definition"
 	"github.com/openeverest/provider-ducklake/internal/common"
 )
 
 type desiredLake struct {
+	instanceName          string
 	parameters            definition.Parameters
 	cluster               string
 	database              string
@@ -239,6 +241,7 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 	}
 
 	return &desiredLake{
+		instanceName:          c.Name(),
 		parameters:            params,
 		cluster:               cluster,
 		database:              database,
@@ -510,17 +513,26 @@ func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
 	secretName := runtimeSecretName(c.Name())
 	backoff := int32(3)
 	revision := initializationRevision(desired)
+	labels := operationLabels(c.Name(), operationInventory, inventoryRevision(desired))
 	job := &batchv1.Job{
 		ObjectMeta: c.ObjectMeta(initializationJobName(c.Name(), desired)),
 		Spec: batchv1.JobSpec{
 			BackoffLimit: &backoff,
 			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
 				Spec: corev1.PodSpec{
 					RestartPolicy: corev1.RestartPolicyNever,
 					Containers: []corev1.Container{{
 						Name:    "initialize",
 						Image:   desired.image,
-						Command: []string{"duckdb", "-bail", "-c", initializationSQL},
+						Command: []string{"/bin/sh"},
+						Args: []string{
+							"-ec",
+							`duckdb -noheader -list -bail -c "$1" > /dev/termination-log`,
+							"duckdb-initialize",
+							initializationSQL,
+						},
+						TerminationMessagePolicy: corev1.TerminationMessageReadFile,
 						Env: envFromSecret(secretName,
 							"CATALOG_HOST:catalogHost",
 							"CATALOG_PORT:catalogPort",
@@ -575,48 +587,46 @@ func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
 			},
 		})
 	}
-	if job.Labels == nil {
-		job.Labels = make(map[string]string)
-	}
+	job.Labels = labels
 	job.Labels["ducklake.openeverest.io/initialization"] = "true"
-	job.Labels["ducklake.openeverest.io/revision"] = revision
+	job.Labels["ducklake.openeverest.io/initialization-revision"] = revision
 	if err := c.Apply(job); err != nil {
 		return fmt.Errorf("apply initialization job: %w", err)
 	}
 	return nil
 }
 
-const initializationSQL = `
-INSTALL httpfs;
-INSTALL postgres;
-INSTALL ducklake;
-LOAD httpfs;
-LOAD postgres;
-LOAD ducklake;
-CREATE SECRET catalog_secret (
-  TYPE postgres,
-  HOST getenv('CATALOG_HOST'),
-  PORT (getenv('CATALOG_PORT'))::INTEGER,
-  DATABASE getenv('CATALOG_DATABASE'),
-  USER getenv('CATALOG_USERNAME'),
-  PASSWORD getenv('CATALOG_PASSWORD')
-);
-CREATE SECRET storage_secret (
-  TYPE s3,
-  KEY_ID getenv('S3_ACCESS_KEY_ID'),
-  SECRET getenv('S3_SECRET_ACCESS_KEY'),
-  REGION getenv('S3_REGION'),
-  ENDPOINT getenv('S3_ENDPOINT'),
-  URL_STYLE CASE WHEN (getenv('S3_PATH_STYLE'))::BOOLEAN THEN 'path' ELSE 'vhost' END,
-  USE_SSL (getenv('S3_USE_SSL'))::BOOLEAN
-);
-ATTACH 'ducklake:postgres:' AS lake (
-  DATA_PATH getenv('DATA_PATH'),
-  META_SECRET 'catalog_secret',
-  METADATA_SCHEMA getenv('METADATA_SCHEMA'),
-  DATA_INLINING_ROW_LIMIT 0
-);
-SELECT count(*) AS snapshots FROM ducklake_snapshots('lake');`
+const initializationSQL = operationAttachSQL + initializationInventorySQL
+
+const initializationInventorySQL = `
+CREATE TEMP TABLE operation_table_inventory AS
+SELECT
+  count(*)::BIGINT AS tables,
+  coalesce(sum(file_count), 0)::BIGINT AS data_files,
+  coalesce(sum(delete_file_count), 0)::BIGINT AS delete_files,
+  coalesce(sum(file_size_bytes), 0)::BIGINT AS data_bytes,
+  coalesce(sum(delete_file_size_bytes), 0)::BIGINT AS delete_bytes
+FROM ducklake_table_info('lake');
+CREATE TEMP TABLE operation_snapshot_inventory AS
+SELECT
+  count(*)::BIGINT AS snapshots,
+  strftime(max(snapshot_time) AT TIME ZONE 'UTC', '%Y-%m-%dT%H:%M:%SZ') AS last_write
+FROM ducklake_snapshots('lake');
+CREATE TEMP TABLE operation_storage_probe AS
+SELECT file FROM glob(getenv('DATA_PATH') || '**/*.parquet') LIMIT 1;
+SELECT to_json(struct_pack(
+  kind := 'inventory',
+  observedAt := strftime(now() AT TIME ZONE 'UTC', '%Y-%m-%dT%H:%M:%SZ'),
+  tables := (SELECT tables FROM operation_table_inventory),
+  snapshots := (SELECT snapshots FROM operation_snapshot_inventory),
+  dataFiles := (SELECT data_files FROM operation_table_inventory),
+  deleteFiles := (SELECT delete_files FROM operation_table_inventory),
+  dataBytes := (SELECT data_bytes FROM operation_table_inventory),
+  deleteBytes := (SELECT delete_bytes FROM operation_table_inventory),
+  lastWrite := (SELECT last_write FROM operation_snapshot_inventory),
+  catalogReachable := true,
+  storageReachable := true
+))::VARCHAR;`
 
 func connectionDetails(c *controller.Context) (controller.ConnectionDetails, error) {
 	secret := &corev1.Secret{}

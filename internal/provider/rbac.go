@@ -38,8 +38,10 @@ package provider
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=databases;databaseroles,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=databases/status;databaseroles/status;clusters,verbs=get;list;watch
 
-// DuckLake initialization jobs and owned Secrets.
-// +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;update;patch;delete
+// DuckLake initialization/operation Jobs and periodic operation contracts.
+// +kubebuilder:rbac:groups=batch,resources=jobs;cronjobs,verbs=get;list;watch;create;update;patch;delete
+// Operation reports are bounded Job Pod termination messages.
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 
 // Existing BackupStorage and credentials are read-only provider inputs.
 // +kubebuilder:rbac:groups=backup.openeverest.io,resources=backupstorages,verbs=get;list;watch

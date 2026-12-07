@@ -22,9 +22,76 @@ type Parameters struct {
 	Prefix string `json:"prefix,omitempty"`
 
 	// RetainData makes cleanup retain the CNPG catalog database and role.
-	// Object data is always retained in this first version.
+	// Object data is retained unless recovery-safe maintenance is explicitly
+	// enabled.
 	// +optional
 	RetainData bool `json:"retainData,omitempty"`
+
+	// Operations controls bounded inventory collection and opt-in maintenance.
+	// These operations run in dedicated Jobs and are never executed in the
+	// provider reconciliation process.
+	// +optional
+	Operations Operations `json:"operations,omitempty"`
+}
+
+// Operations configures asynchronous lakehouse observation and maintenance.
+type Operations struct {
+	// Inventory controls the periodic, metadata-only inventory snapshot.
+	// +optional
+	Inventory InventorySpec `json:"inventory,omitempty"`
+
+	// Maintenance configures snapshot expiry, compaction, and orphan cleanup.
+	// Maintenance is disabled unless Mode is report or destructive.
+	// +optional
+	Maintenance MaintenanceSpec `json:"maintenance,omitempty"`
+}
+
+// InventorySpec configures bounded DuckLake metadata inventory collection.
+type InventorySpec struct {
+	// Schedule is a Kubernetes CronJob schedule for refreshing inventory.
+	// The default is every 30 minutes.
+	// +optional
+	Schedule string `json:"schedule,omitempty"`
+
+	// MaxAgeSeconds marks inventory stale after this many seconds. The default
+	// is 7200 seconds (two hours).
+	// +optional
+	MaxAgeSeconds int64 `json:"maxAgeSeconds,omitempty"`
+}
+
+// MaintenanceSpec configures a separately executed DuckLake maintenance Job.
+type MaintenanceSpec struct {
+	// Mode is disabled, report, or destructive. Report is dry-run/read-only;
+	// destructive is permitted only after a compatible report has succeeded.
+	// +optional
+	Mode string `json:"mode,omitempty"`
+
+	// Schedule is a Kubernetes CronJob schedule. The default is daily at 03:00.
+	// +optional
+	Schedule string `json:"schedule,omitempty"`
+
+	// ExpireSnapshots expires catalog snapshots older than RetentionSeconds,
+	// bounded by the reported recovery window.
+	// +optional
+	ExpireSnapshots bool `json:"expireSnapshots,omitempty"`
+
+	// Compact merges adjacent DuckLake data files.
+	// +optional
+	Compact bool `json:"compact,omitempty"`
+
+	// CleanupOrphans uses DuckLake's old-file cleanup function.
+	// +optional
+	CleanupOrphans bool `json:"cleanupOrphans,omitempty"`
+
+	// RetentionSeconds is the desired snapshot age floor. The default is 30
+	// days. Reported recovery PITR can impose an older effective floor.
+	// +optional
+	RetentionSeconds int64 `json:"retentionSeconds,omitempty"`
+
+	// OrphanGraceSeconds protects files from cleanup for this long. The
+	// default is 7 days. Reported recovery PITR can impose a stricter floor.
+	// +optional
+	OrphanGraceSeconds int64 `json:"orphanGraceSeconds,omitempty"`
 }
 
 // CatalogReference identifies a CloudNativePG catalog cluster.

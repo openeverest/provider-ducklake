@@ -12,12 +12,13 @@ import (
 )
 
 const (
-	recoveryContractVersionV1 = "v1"
-	recoveryModeRetained      = "catalog-pitr-plus-retained-objects"
-	recoveryStateConfigured   = "configured"
-	recoveryStateUnavailable  = "unavailable"
-	recoveryStateUnsupported  = "unsupported"
-	recoveryRetentionRetained = "provider-retain-all"
+	recoveryContractVersionV1  = "v1"
+	recoveryModeRetained       = "catalog-pitr-plus-retained-objects"
+	recoveryStateConfigured    = "configured"
+	recoveryStateUnavailable   = "unavailable"
+	recoveryStateUnsupported   = "unsupported"
+	recoveryRetentionRetained  = "provider-retain-all"
+	recoveryRetentionProtected = "provider-recovery-window-protected"
 )
 
 func recoveryDetails(
@@ -49,6 +50,10 @@ func buildRecoveryDetails(
 		"recoveryMode":            recoveryModeRetained,
 		"recoveryState":           recoveryStateUnavailable,
 		"recoveryObjectRetention": recoveryRetentionRetained,
+	}
+	if effectiveMaintenanceMode(desired.parameters.Operations.Maintenance.Mode) ==
+		maintenanceModeDestructive {
+		details["recoveryObjectRetention"] = recoveryRetentionProtected
 	}
 
 	if desired.parameters.Catalog.InstanceRef == "" {

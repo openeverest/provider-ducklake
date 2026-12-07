@@ -59,3 +59,17 @@ Helm chart template    ──▶  .Files.Get "generated/provider-spec.yaml"
 ```
 
 Run `make generate` to regenerate all generated files.
+
+## DuckLake operations parameters
+
+`operations.inventory` configures the bounded metadata inventory CronJob:
+`schedule` defaults to every 30 minutes and `maxAgeSeconds` defaults to two
+hours. Inventory fields are published only after a Job completes and become
+explicitly stale after the configured maximum age.
+
+`operations.maintenance` is disabled unless `mode` is set. Use `mode: report`
+first; a `destructive` request is held on the matching dry-run report until it
+succeeds and all verified storage/recovery checks pass. Snapshot retention,
+compaction, and orphan cleanup execute only in the maintenance Job. Their SQL
+uses the DuckLake extension commands and a PostgreSQL advisory lock rather than
+performing cleanup during provider reconciliation.

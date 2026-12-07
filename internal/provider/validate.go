@@ -96,6 +96,60 @@ func (p *Provider) Validate(in controller.ValidationInput) controller.Validation
 		}
 	}
 
+	operationsPath := parametersPath.Child("operations")
+	if params.Operations.Inventory.MaxAgeSeconds < 0 {
+		errs = append(errs, field.Invalid(
+			operationsPath.Child("inventory", "maxAgeSeconds"),
+			params.Operations.Inventory.MaxAgeSeconds,
+			"must be greater than zero",
+		))
+	}
+	validateCronSchedule(params.Operations.Inventory.Schedule,
+		operationsPath.Child("inventory", "schedule"), errsAppend(&errs))
+	maintenance := params.Operations.Maintenance
+	mode := effectiveMaintenanceMode(maintenance.Mode)
+	if mode != maintenanceModeDisabled &&
+		mode != maintenanceModeReport &&
+		mode != maintenanceModeDestructive {
+		errs = append(errs, field.NotSupported(
+			operationsPath.Child("maintenance", "mode"),
+			maintenance.Mode,
+			[]string{maintenanceModeDisabled, maintenanceModeReport, maintenanceModeDestructive},
+		))
+	}
+	if mode != maintenanceModeDisabled &&
+		!maintenance.ExpireSnapshots &&
+		!maintenance.Compact &&
+		!maintenance.CleanupOrphans {
+		errs = append(errs, field.Invalid(
+			operationsPath.Child("maintenance"),
+			maintenance,
+			"enabled maintenance must select at least one action",
+		))
+	}
+	if maintenance.RetentionSeconds < 0 {
+		errs = append(errs, field.Invalid(
+			operationsPath.Child("maintenance", "retentionSeconds"),
+			maintenance.RetentionSeconds,
+			"must be greater than zero",
+		))
+	}
+	if maintenance.OrphanGraceSeconds < 0 {
+		errs = append(errs, field.Invalid(
+			operationsPath.Child("maintenance", "orphanGraceSeconds"),
+			maintenance.OrphanGraceSeconds,
+			"must be greater than zero",
+		))
+	}
+	if mode == maintenanceModeDestructive && credentialClass == storageCredentialReadOnly {
+		errs = append(errs, field.Forbidden(
+			operationsPath.Child("maintenance", "mode"),
+			"destructive maintenance cannot use a read-only storage credential",
+		))
+	}
+	validateCronSchedule(maintenance.Schedule,
+		operationsPath.Child("maintenance", "schedule"), errsAppend(&errs))
+
 	if in.Old != nil {
 		old := definition.Parameters{}
 		if in.Old.Spec.Parameters != nil && json.Unmarshal(in.Old.Spec.Parameters.Raw, &old) == nil {
@@ -139,6 +193,15 @@ func (p *Provider) Validate(in controller.ValidationInput) controller.Validation
 	}
 
 	return controller.ValidationResult{Errors: errs}
+}
+
+func validateCronSchedule(value string, path *field.Path, add func(*field.Error)) {
+	if value == "" {
+		return
+	}
+	if len(strings.Fields(value)) != 5 {
+		add(field.Invalid(path, value, "must use a five-field Kubernetes cron schedule"))
+	}
 }
 
 func validatePostgresIdentifier(value string, path *field.Path, add func(*field.Error)) {

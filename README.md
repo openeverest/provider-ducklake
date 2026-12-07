@@ -31,8 +31,9 @@ For every lakehouse `Instance`, the provider creates:
   canonical `ATTACH` details.
 
 Catalog resources can be retained or deleted through `retainData`. Object data
-is always retained in this version: garbage collection is unsafe without a
-coordinated catalog/object recovery policy.
+is retained by default. Destructive snapshot expiry, compaction, and orphan
+cleanup are available only through the opt-in asynchronous maintenance
+contract below.
 
 Query workers are not created. This keeps a lakehouse valid without active
 compute and allows one or many query/ETL plugins to attach independently.
@@ -262,15 +263,17 @@ DuckLake recovery joins two independently managed facts:
 2. Every Parquet object referenced by that catalog window must still exist in
    the configured prefix.
 
-The provider never expires DuckLake snapshots or deletes object files. For a
-backend with verified recovery support, the connection Secret reports
+The provider does not expire snapshots or delete object files in reconcile. For
+a backend with verified recovery support, the connection Secret reports
 `recoveryState=configured` with the oldest and latest catalog restore times,
 the selected catalog backup storage, and
-`recoveryObjectRetention=provider-retain-all`. SeaweedFS is verified through its
-existing tests. The exact pinned MinIO release is a verified retained-object
-backend only when the storage operator persists a recovery attestation; the
-conformance suite demonstrates the restore but does not remotely audit arbitrary
-production buckets.
+`recoveryObjectRetention=provider-retain-all` unless destructive maintenance is
+requested. In that case the value is
+`provider-recovery-window-protected`. SeaweedFS is verified through its existing
+tests. The exact pinned MinIO release is a verified retained-object backend only
+when the storage operator persists a recovery attestation; the conformance suite
+demonstrates the restore but does not remotely audit arbitrary production
+buckets.
 
 `configured` means the provider's retention policy and the catalog's reported
 window are compatible. It is not a continuous integrity probe: missing or
@@ -291,10 +294,90 @@ The provider itself does not request versions, remove delete markers, or
 promise object rollback. Object lock, version retention, replication, and
 distributed MinIO deployment behavior remain unknown.
 
-No automatic GC or snapshot expiry may be added while its oldest candidate
-object predates the reported catalog recovery window. Cleanup work must
-therefore remain blocked on the recovery contract and revalidate every
-referenced object before deletion.
+Maintenance's effective floor is the earlier of the configured retention age
+and the reported catalog recovery window. Destructive Jobs are blocked while
+storage capabilities or the recovery window are unknown or incompatible.
+
+## Inventory and freshness
+
+Every Instance gets a dedicated inventory `CronJob` (every 30 minutes by
+default). Each run uses `ducklake_table_info` and `ducklake_snapshots` once and
+publishes a bounded, non-sensitive summary through the Job termination message:
+table and snapshot counts, data/delete file counts and bytes, last write, and
+catalog/store reachability. Reconcile never scans table or object contents.
+
+The connection Secret exposes the result as `inventory*` fields. The report is
+`fresh` until `operations.inventory.maxAgeSeconds` (two hours by default), then
+`stale`; failures and unknown reports remain explicit. Configure the schedule
+without creating an unbounded number of retained Jobs: the provider keeps one
+successful and one failed Job history.
+
+```yaml
+parameters:
+  operations:
+    inventory:
+      schedule: "*/15 * * * *"
+      maxAgeSeconds: 3600
+```
+
+`healthObservedAt` follows the latest inventory observation. These are snapshots
+of metadata reachability, not continuous probes or guarantees that every object
+still exists.
+
+## Maintenance
+
+Maintenance is a separate `CronJob` and is disabled by default. It supports
+`report` and `destructive` modes for any combination of snapshot expiry,
+compaction, and orphan cleanup. Report mode uses metadata-only candidate counts
+and `ducklake_cleanup_old_files(..., dry_run => true)`. It never calls
+`ducklake_expire_snapshots` or `ducklake_merge_adjacent_files`.
+
+Destructive mode is explicit, but the controller still applies a report-first
+gate: it runs the exact policy in report mode and enables destructive execution
+only after that revision succeeds. Each run has `concurrencyPolicy: Forbid` and
+holds a PostgreSQL transaction-level advisory lock while applying DuckLake
+commands, preventing overlapping provider maintenance Jobs.
+
+1. Request a report:
+
+   ```yaml
+   parameters:
+     operations:
+       maintenance:
+         mode: report
+         schedule: "0 3 * * *"
+         expireSnapshots: true
+         compact: true
+         cleanupOrphans: true
+         retentionSeconds: 2592000
+         orphanGraceSeconds: 604800
+   ```
+
+2. Trigger one run immediately if needed and inspect the report:
+
+   ```bash
+   kubectl create job --from=cronjob/<instance>-maintenance \
+     <instance>-maintenance-report -n <namespace>
+   kubectl wait --for=condition=complete \
+     job/<instance>-maintenance-report -n <namespace>
+   kubectl get secret <instance>-conn -n <namespace> \
+     -o jsonpath='{.data.maintenanceState}' | base64 -d
+   ```
+
+3. Set `mode: destructive` only after reviewing `candidate*`, floors, and
+   `maintenanceFailure`. A compatible successful report is required before the
+   CronJob template switches to destructive actions.
+
+The connection contract reports the requested/effective mode, safety reason,
+protected recovery/snapshot/orphan floors, candidate counts, reclaimed bytes,
+last-run time, and failures. `maintenanceReclaimedBytes` is a conservative
+before/after difference of active data/delete bytes; it intentionally does not
+claim bytes for historical metadata or externally unreachable objects.
+
+Destructive mode is unsupported for direct `catalog.cluster` references,
+read-only credentials, missing/unavailable catalog PITR, and backends whose
+basic lifecycle, prefix-isolation, or recovery capabilities are not verified.
+Changing a recovery floor or maintenance policy requires a new report.
 
 ## Version and rotation behavior
 
@@ -403,15 +486,17 @@ Included now:
 - CNPG catalog role/database provisioning;
 - S3-compatible `BackupStorage` integration;
 - one-time DuckLake initialization;
+- bounded periodic inventory with explicit freshness;
+- report-first asynchronous snapshot, compaction, and orphan maintenance;
 - provider-managed catalog backups and PITR;
 - new-Instance recovery with retained object data;
 - typed connection output and finalizer/owner cleanup.
 
 The provider metrics endpoint exposes initialization, availability, active
-revision, DuckDB version, and last-verification freshness as Prometheus
-gauges. Expensive table/file inventory scans remain deliberately out of the
-reconcile path; the published health snapshot is created only by a completed
-initialization Job.
+revision, DuckDB version, last-verification/inventory freshness, inventory
+counts and bytes, maintenance reclaimed bytes, and maintenance failure as
+Prometheus gauges. Expensive table/file operations remain outside reconcile and
+run only in the dedicated inventory and maintenance Jobs.
 
 The provider chart declares and exposes this endpoint as the `metrics` port on
 the provider Pod and Service. It serves aggregate provider-controller metrics;
@@ -429,7 +514,7 @@ Intentionally deferred:
 - ETL schedules and recipes;
 - hard quotas;
 - object-policy generation;
-- automatic snapshot expiry/orphan GC;
+- automatic maintenance without explicit policy opt-in;
 - object-store rollback or version-aware point-in-time recovery.
 
 ## Development

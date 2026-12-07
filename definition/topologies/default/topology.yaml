@@ -207,7 +207,7 @@ ui:
           path: spec.parameters.retainData
           fieldParams:
             label: "Retain catalog data"
-            helperText: "Keep the catalog database and role when the lakehouse Instance is deleted. Object data is always retained."
+            helperText: "Keep the catalog database and role when the lakehouse Instance is deleted. Object data is retained unless recovery-safe maintenance is enabled."
             defaultValue: false
       componentsOrder:
         - metadataSchema
