@@ -51,7 +51,7 @@ data:
         },
         {
           "Effect": "Allow",
-          "Action": ["s3:ListBucket","s3:ListBucketMultipartUploads","s3:ListBucketVersions","s3:GetBucketLocation"],
+          "Action": ["s3:ListBucket","s3:ListBucketMultipartUploads","s3:ListBucketVersions"],
           "Resource": ["arn:aws:s3:::backups"],
           "Condition": {
             "StringLike": {
@@ -62,6 +62,11 @@ data:
                 "provider-conformance/recovery/*"
               ]
             }
+          },
+          {
+            "Effect": "Allow",
+            "Action": ["s3:GetBucketLocation"],
+            "Resource": ["arn:aws:s3:::backups"]
           }
         }
       ]
@@ -77,12 +82,17 @@ data:
         },
         {
           "Effect": "Allow",
-          "Action": ["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation"],
+          "Action": ["s3:ListBucket","s3:ListBucketVersions"],
           "Resource": ["arn:aws:s3:::backups"],
           "Condition": {
             "StringLike": {
               "s3:prefix": ["provider-conformance/lake-a","provider-conformance/lake-a/*"]
             }
+          },
+          {
+            "Effect": "Allow",
+            "Action": ["s3:GetBucketLocation"],
+            "Resource": ["arn:aws:s3:::backups"]
           }
         }
       ]
@@ -98,12 +108,17 @@ data:
         },
         {
           "Effect": "Allow",
-          "Action": ["s3:ListBucket","s3:ListBucketMultipartUploads","s3:GetBucketLocation"],
+          "Action": ["s3:ListBucket","s3:ListBucketMultipartUploads"],
           "Resource": ["arn:aws:s3:::backups"],
           "Condition": {
             "StringLike": {
               "s3:prefix": ["provider-conformance/lake-b","provider-conformance/lake-b/*"]
             }
+          },
+          {
+            "Effect": "Allow",
+            "Action": ["s3:GetBucketLocation"],
+            "Resource": ["arn:aws:s3:::backups"]
           }
         }
       ]
