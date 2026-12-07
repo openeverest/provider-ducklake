@@ -23,11 +23,48 @@
 - apiGroups:
     - backup.openeverest.io
   resources:
+    - backupclasses
+    - backupstorageclasses
     - backupstorages
   verbs:
     - get
     - list
     - watch
+- apiGroups:
+    - backup.openeverest.io
+  resources:
+    - backupclasses/status
+  verbs:
+    - patch
+- apiGroups:
+    - backup.openeverest.io
+  resources:
+    - backups
+    - restores
+  verbs:
+    - create
+    - delete
+    - get
+    - list
+    - patch
+    - update
+    - watch
+- apiGroups:
+    - backup.openeverest.io
+  resources:
+    - backups/finalizers
+    - restores/finalizers
+  verbs:
+    - update
+- apiGroups:
+    - backup.openeverest.io
+  resources:
+    - backups/status
+    - restores/status
+  verbs:
+    - get
+    - patch
+    - update
 - apiGroups:
     - batch
   resources:
@@ -57,6 +94,8 @@
   resources:
     - instances
   verbs:
+    - create
+    - delete
     - get
     - list
     - patch

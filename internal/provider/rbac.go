@@ -4,8 +4,9 @@ package provider
 // This file contains kubebuilder RBAC markers for controller-gen.
 // See: https://book.kubebuilder.io/reference/markers/rbac
 
-// Base RBAC (required by all providers):
-// +kubebuilder:rbac:groups=core.openeverest.io,resources=instances,verbs=get;list;watch;update;patch
+// Base RBAC (required by all providers). DuckLake also creates the catalog
+// Instance used for initial recovery seeding.
+// +kubebuilder:rbac:groups=core.openeverest.io,resources=instances,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core.openeverest.io,resources=instances/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=core.openeverest.io,resources=instances/finalizers,verbs=update
 // +kubebuilder:rbac:groups=core.openeverest.io,resources=providers,verbs=get;list;watch
@@ -42,3 +43,10 @@ package provider
 
 // Existing BackupStorage and credentials are read-only provider inputs.
 // +kubebuilder:rbac:groups=backup.openeverest.io,resources=backupstorages,verbs=get;list;watch
+
+// DuckLake coordinates catalog Backups and Restores through OpenEverest.
+// +kubebuilder:rbac:groups=backup.openeverest.io,resources=backups;restores,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=backup.openeverest.io,resources=backups/status;restores/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=backup.openeverest.io,resources=backups/finalizers;restores/finalizers,verbs=update
+// +kubebuilder:rbac:groups=backup.openeverest.io,resources=backupclasses;backupstorageclasses,verbs=get;list;watch
+// +kubebuilder:rbac:groups=backup.openeverest.io,resources=backupclasses/status,verbs=patch

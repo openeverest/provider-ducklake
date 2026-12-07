@@ -42,6 +42,9 @@ compute and allows one or many query/ETL plugins to attach independently.
 - OpenEverest core.
 - CloudNativePG 1.30+ with `Database` and `DatabaseRole` CRDs.
 - An S3-compatible `BackupStorage` using AccessKey authentication.
+- A PostgreSQL catalog OpenEverest `Instance` with backup enabled when using
+  provider-managed recovery. Direct CNPG `catalog.cluster` references support
+  normal use but cannot publish or coordinate catalog backups.
 
 ## Install
 
@@ -105,6 +108,47 @@ externally provisioned scoped credentials.
 
 See [examples/](examples/) and the generated contract in
 [definition/](definition/).
+
+## Backup and recovery
+
+The shipped `ducklake` BackupClass coordinates the two durable parts of a
+lakehouse:
+
+- the provider asks the referenced PostgreSQL `catalog.instanceRef` provider
+  to back up the catalog;
+- DuckLake Parquet data is not copied or rewritten. It remains at the original
+  retained object prefix.
+
+On-demand `Backup` resources therefore represent a catalog snapshot paired with
+the matching DuckLake storage identity. Restore is intentionally
+**new-Instance seeding**, not an in-place operation: DuckDB consumers are
+managed independently, so this provider cannot safely quiesce them.
+
+To recover:
+
+1. Configure backup on the DuckLake Instance with the `ducklake` BackupClass
+   and a BackupStorage configured on the referenced catalog Instance.
+2. Create a `Backup`, or configure PITR on the same BackupStorage.
+3. Create a new DuckLake `Instance` whose `spec.dataSource` references that
+   Backup or the source Instance and target time.
+4. Keep the source `parameters.storage.name`; the provider restores the catalog
+   to a new, provider-owned PostgreSQL Instance and reuses the original
+   database, role, metadata schema, and retained object prefix.
+
+The Restore does not become successful until the recovered catalog Instance is
+ready. The DuckLake initialization Job then verifies that DuckDB can attach the
+recovered catalog and retained data before publishing connection details.
+
+The DuckLake Backup keeps a small recovery manifest containing catalog topology,
+database identity, DuckLake version, and object prefix. It contains no
+credentials. The catalog Backup remains the authoritative physical backup.
+Deleting a DuckLake Backup with `deletionPolicy: Retain` leaves that delegated
+catalog Backup in place; source catalog Instances must likewise use
+`deletionPolicy: Orphan` if their backups must survive source deletion.
+
+For point-in-time recovery, OpenEverest validates the requested date against the
+PITR stream reported by the catalog provider. The storage backend used for
+DuckLake objects still must be retained and have a verified recovery contract.
 
 ## Object storage capabilities
 
@@ -259,6 +303,8 @@ Included now:
 - CNPG catalog role/database provisioning;
 - S3-compatible `BackupStorage` integration;
 - one-time DuckLake initialization;
+- provider-managed catalog backups and PITR;
+- new-Instance recovery with retained object data;
 - typed connection output and finalizer/owner cleanup.
 
 The provider metrics endpoint exposes initialization, availability, active
@@ -284,7 +330,7 @@ Intentionally deferred:
 - hard quotas;
 - object-policy generation;
 - automatic snapshot expiry/orphan GC;
-- PITR across catalog and object storage.
+- object-store rollback or version-aware point-in-time recovery.
 
 ## Development
 
