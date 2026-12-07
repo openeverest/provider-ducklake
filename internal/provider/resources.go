@@ -22,27 +22,31 @@ import (
 )
 
 type desiredLake struct {
-	parameters         definition.Parameters
-	cluster            string
-	database           string
-	role               string
-	metadataSchema     string
-	prefix             string
-	dataPath           string
-	image              string
-	ducklakeVersion    string
-	storageEndpoint    string
-	storageRegion      string
-	storageAccessKey   string
-	storageSecretKey   string
-	storageSecretRef   string
-	storageBucket      string
-	storageSSL         bool
-	storagePathStyle   bool
-	storageBackend     storageCapabilities
-	credentialClass    storageCredentialClass
-	credentialSource   storageCredentialSource
-	credentialRevision string
+	parameters            definition.Parameters
+	cluster               string
+	database              string
+	role                  string
+	metadataSchema        string
+	prefix                string
+	dataPath              string
+	image                 string
+	ducklakeVersion       string
+	storageEndpoint       string
+	storageRegion         string
+	storageAccessKey      string
+	storageSecretKey      string
+	storageSecretRef      string
+	storageBucket         string
+	storageSSL            bool
+	storagePathStyle      bool
+	storageBackendVersion string
+	storageCABundle       []byte
+	storageCASecretRef    string
+	storageTLSMode        string
+	storageBackend        storageCapabilities
+	credentialClass       storageCredentialClass
+	credentialSource      storageCredentialSource
+	credentialRevision    string
 }
 
 func resolveDesired(c *controller.Context) (*desiredLake, error) {
@@ -62,6 +66,12 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 			return nil, fmt.Errorf(
 				"recovery requires BackupStorage %q used by the source lakehouse, got %q",
 				recovery.StorageName, params.Storage.Name)
+		}
+		if recovery.StorageBackendVersion != "" &&
+			params.Storage.BackendVersion != recovery.StorageBackendVersion {
+			return nil, fmt.Errorf(
+				"recovery requires storage backend version %q, got %q",
+				recovery.StorageBackendVersion, params.Storage.BackendVersion)
 		}
 		if params.Catalog.Database != "" &&
 			params.Catalog.Database != recovery.Database {
@@ -136,7 +146,8 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 	if recovery != nil {
 		objectPrefix = recovery.Prefix
 	}
-	backend, err := resolveStorageBackend(params.Storage.Backend, s3)
+	backend, err := resolveStorageBackend(
+		params.Storage.Backend, params.Storage.BackendVersion, s3)
 	if err != nil {
 		return nil, fmt.Errorf("validate BackupStorage %q backend: %w", params.Storage.Name, err)
 	}
@@ -149,6 +160,16 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 		return nil, fmt.Errorf("validate BackupStorage %q credentials: %w", params.Storage.Name, err)
 	}
 	credentialSource := storageCredentialSourceBackupStorage
+	storageTLS, err := c.BackupStorageTLS(storage, controller.TLSSupport{CustomCA: true})
+	if err != nil {
+		return nil, fmt.Errorf("validate BackupStorage %q TLS: %w", params.Storage.Name, err)
+	}
+	storageTLSMode := "system"
+	storageCASecretRef := ""
+	if len(storageTLS.CA) != 0 {
+		storageTLSMode = "custom-ca"
+		storageCASecretRef = storageTLS.CASecretKeyRef.Name
+	}
 	storageAccessKey := credentials.AccessKeyID
 	storageSecretKey := credentials.SecretAccessKey
 	storageSecretRef := storage.Spec.Authentication.CredentialsSecretRef.Name
@@ -212,27 +233,31 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 	}
 
 	return &desiredLake{
-		parameters:         params,
-		cluster:            cluster,
-		database:           database,
-		role:               role,
-		metadataSchema:     metadataSchema,
-		prefix:             objectPrefix,
-		dataPath:           fmt.Sprintf("s3://%s/%s/", storage.Spec.Location.ObjectStore.Bucket, objectPrefix),
-		image:              image,
-		ducklakeVersion:    component.Version,
-		storageEndpoint:    duckdbEndpoint(endpoint),
-		storageRegion:      s3.Region,
-		storageAccessKey:   storageAccessKey,
-		storageSecretKey:   storageSecretKey,
-		storageSecretRef:   storageSecretRef,
-		storageBucket:      storage.Spec.Location.ObjectStore.Bucket,
-		storageSSL:         endpoint.Secure,
-		storagePathStyle:   s3.ForcePathStyle,
-		storageBackend:     backend,
-		credentialClass:    credentialClass,
-		credentialSource:   credentialSource,
-		credentialRevision: credentialRevision,
+		parameters:            params,
+		cluster:               cluster,
+		database:              database,
+		role:                  role,
+		metadataSchema:        metadataSchema,
+		prefix:                objectPrefix,
+		dataPath:              fmt.Sprintf("s3://%s/%s/", storage.Spec.Location.ObjectStore.Bucket, objectPrefix),
+		image:                 image,
+		ducklakeVersion:       component.Version,
+		storageEndpoint:       duckdbEndpoint(endpoint),
+		storageRegion:         s3.Region,
+		storageAccessKey:      storageAccessKey,
+		storageSecretKey:      storageSecretKey,
+		storageSecretRef:      storageSecretRef,
+		storageBucket:         storage.Spec.Location.ObjectStore.Bucket,
+		storageSSL:            endpoint.Secure,
+		storagePathStyle:      s3.ForcePathStyle,
+		storageBackendVersion: params.Storage.BackendVersion,
+		storageCABundle:       storageTLS.CA,
+		storageCASecretRef:    storageCASecretRef,
+		storageTLSMode:        storageTLSMode,
+		storageBackend:        backend,
+		credentialClass:       credentialClass,
+		credentialSource:      credentialSource,
+		credentialRevision:    credentialRevision,
 	}, nil
 }
 
@@ -368,16 +393,24 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 		"storageUseSSL":          []byte(fmt.Sprint(desired.storageSSL)),
 		"storagePathStyle":       []byte(fmt.Sprint(desired.storagePathStyle)),
 		"storageBackend":         []byte(desired.storageBackend.Name),
+		"storageBackendVersion":  []byte(desired.storageBackendVersion),
 		"storageBasicOperations": []byte(desired.storageBackend.BasicOperations.String()),
+		"storageTLSPathStyle":    []byte(desired.storageBackend.TLSPathStyle.String()),
 		"storagePrefixIsolation": []byte(desired.storageBackend.PrefixIsolation.String()),
+		"storageConcurrentIO":    []byte(desired.storageBackend.ConcurrentIO.String()),
 		"storageVersioning":      []byte(desired.storageBackend.Versioning.String()),
 		"storageDeleteMarkers":   []byte(desired.storageBackend.DeleteMarkers.String()),
 		"storageScopedCredentials": []byte(
 			desired.storageBackend.ScopedCredentials.String()),
+		"storageLifecycleRules":   []byte(desired.storageBackend.LifecycleRules.String()),
 		"storageCredentialClass":  []byte(desired.credentialClass),
 		"storageCredentialSource": []byte(desired.credentialSource),
+		"storageTLSMode":          []byte(desired.storageTLSMode),
 		"storageRecovery":         []byte(desired.storageBackend.Recovery.String()),
 		"duckdbVersion":           []byte(desired.ducklakeVersion),
+	}
+	if len(desired.storageCABundle) != 0 {
+		data["storageCABundle"] = desired.storageCABundle
 	}
 
 	secret := &corev1.Secret{
@@ -505,6 +538,30 @@ func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
 				},
 			},
 		},
+	}
+	if len(desired.storageCABundle) != 0 {
+		container := &job.Spec.Template.Spec.Containers[0]
+		container.Env = append(container.Env, corev1.EnvVar{
+			Name:  "SSL_CERT_FILE",
+			Value: "/var/run/ducklake/storage/ca.pem",
+		})
+		container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
+			Name:      "storage-ca",
+			MountPath: "/var/run/ducklake/storage",
+			ReadOnly:  true,
+		})
+		job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
+			Name: "storage-ca",
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{
+					SecretName: secretName,
+					Items: []corev1.KeyToPath{{
+						Key:  "storageCABundle",
+						Path: "ca.pem",
+					}},
+				},
+			},
+		})
 	}
 	if job.Labels == nil {
 		job.Labels = make(map[string]string)
@@ -654,6 +711,12 @@ func initializationRevision(desired *desiredLake) string {
 		desired.role,
 		desired.metadataSchema,
 		desired.dataPath,
+		desired.storageEndpoint,
+		desired.storageRegion,
+		fmt.Sprint(desired.storageSSL),
+		fmt.Sprint(desired.storagePathStyle),
+		desired.storageBackendVersion,
+		string(desired.storageCABundle),
 		initializationSQL,
 		connectionContractVersion,
 	}, "\x00")))

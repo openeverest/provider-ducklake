@@ -36,7 +36,7 @@ backupStorageClasses:
         - AccessKey
       name: s3
       tls:
-        customCA: None
+        customCA: Supported
         insecureSkipVerify: None
 description: |
   Coordinates DuckLake catalog recovery with retained Parquet objects. Catalog

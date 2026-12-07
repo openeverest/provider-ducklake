@@ -1,0 +1,108 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-concurrent-write
+spec:
+  parallelism: 2
+  completions: 4
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: writer
+          image: duckdb/duckdb:1.5.6
+          command: [sh, -ec]
+          args:
+            - |
+              name="${HOSTNAME##*-}"
+              duckdb -bail -c "
+                INSTALL httpfs;
+                LOAD httpfs;
+                CREATE SECRET storage_secret (
+                  TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'),
+                  SECRET getenv('S3_SECRET_ACCESS_KEY'), REGION 'us-east-1',
+                  ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL true
+                );
+                COPY (SELECT '$name'::VARCHAR AS writer, range AS value FROM range(5000))
+                  TO 's3://backups/provider-conformance/lake-a/concurrent-${name}.parquet'
+                  (FORMAT PARQUET);
+              "
+          env:
+            - name: SSL_CERT_FILE
+              value: /cert/ca.pem
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: minio-lake-a
+                  key: AWS_ACCESS_KEY_ID
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: minio-lake-a
+                  key: AWS_SECRET_ACCESS_KEY
+          volumeMounts:
+            - name: ca
+              mountPath: /cert
+              readOnly: true
+      volumes:
+        - name: ca
+          secret:
+            secretName: minio-tls
+            items:
+              - key: tls.crt
+                path: ca.pem
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-concurrent-read
+spec:
+  parallelism: 4
+  completions: 12
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: reader
+          image: duckdb/duckdb:1.5.6
+          command: [duckdb, -bail, -c]
+          args:
+            - |
+              INSTALL httpfs;
+              LOAD httpfs;
+              CREATE SECRET storage_secret (
+                TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'),
+                SECRET getenv('S3_SECRET_ACCESS_KEY'), REGION 'us-east-1',
+                ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL true
+              );
+              SELECT CASE
+                WHEN min(lake_value) = 17 AND max(lake_value) = 17 THEN 1
+                ELSE error('concurrent TLS read failed')
+              END
+              FROM read_parquet('s3://backups/provider-conformance/lake-a/data.parquet');
+          env:
+            - name: SSL_CERT_FILE
+              value: /cert/ca.pem
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: minio-lake-a-readonly
+                  key: AWS_ACCESS_KEY_ID
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: minio-lake-a-readonly
+                  key: AWS_SECRET_ACCESS_KEY
+          volumeMounts:
+            - name: ca
+              mountPath: /cert
+              readOnly: true
+      volumes:
+        - name: ca
+          secret:
+            secretName: minio-tls
+            items:
+              - key: tls.crt
+                path: ca.pem

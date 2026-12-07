@@ -64,6 +64,12 @@ spec:
                 BackupStorage class reports implementation=other. It must not contradict
                 a concrete implementation reported by the BackupStorage.
               type: string
+            backendVersion:
+              description: |-
+                BackendVersion declares the S3 server release when certification is
+                version-gated. MinIO capabilities remain unknown unless this is at least
+                the provider's documented certified minimum.
+              type: string
             credentialClass:
               description: |-
                 CredentialClass requests the least-privileged storage credential the

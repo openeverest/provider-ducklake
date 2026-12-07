@@ -1,0 +1,22 @@
+apiVersion: core.openeverest.io/v1alpha1
+kind: Instance
+metadata:
+  name: analytics-minio
+spec:
+  providerRef:
+    name: ducklake
+  version: 1.0.0
+  topology:
+    type: default
+  parameters:
+    catalog:
+      instanceRef: platform-postgres
+    storage:
+      name: minio-s3
+      backendVersion: RELEASE.2025-04-22T22-12-26Z
+      credentialClass: read-write
+      credentialSecretRef: minio-analytics-read-write
+    prefix: analytics
+  components:
+    lakehouse:
+      version: 1.5.6

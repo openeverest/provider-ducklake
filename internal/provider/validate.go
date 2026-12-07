@@ -109,6 +109,11 @@ func (p *Provider) Validate(in controller.ValidationInput) controller.Validation
 			if old.Storage.Backend != params.Storage.Backend {
 				errs = append(errs, field.Forbidden(immutablePath.Child("storage", "backend"), "storage backend is immutable"))
 			}
+			if old.Storage.BackendVersion != params.Storage.BackendVersion {
+				errs = append(errs, field.Forbidden(
+					immutablePath.Child("storage", "backendVersion"),
+					"storage backend version is immutable"))
+			}
 			if old.Storage.CredentialClass != params.Storage.CredentialClass {
 				errs = append(errs, field.Forbidden(
 					immutablePath.Child("storage", "credentialClass"),
@@ -177,7 +182,8 @@ func (p *Provider) ValidateReferences(c *controller.Context) (field.ErrorList, e
 	if params.Storage.CredentialSecretRef != "" {
 		credentialSecretRef = params.Storage.CredentialSecretRef
 	}
-	p.references.rememberParameters(c, &params, credentialSecretRef)
+	p.references.rememberParameters(
+		c, &params, credentialSecretRef, desired.storageCASecretRef)
 	if !storage.DeletionTimestamp.IsZero() {
 		return field.ErrorList{
 			field.Invalid(field.NewPath("spec", "parameters", "storage", "name"), params.Storage.Name,

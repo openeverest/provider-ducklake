@@ -1,0 +1,36 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-bootstrap
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: mc
+          image: minio/mc:RELEASE.2025-02-08T19-14-21Z
+          command: [sh, -ec]
+          args:
+            - |
+              mc alias set test https://minio:9000 minioadmin minioadmin --insecure
+              mc mb --ignore-existing test/backups
+              mc version enable test/backups
+              mc admin policy create test lake-a-rw /policies/lake-a-rw.json
+              mc admin policy create test lake-a-ro /policies/lake-a-ro.json
+              mc admin policy create test lake-b-rw /policies/lake-b-rw.json
+              mc admin user add test lake-a lake-a-secret-key
+              mc admin user add test lake-a-readonly lake-a-readonly-secret-key
+              mc admin user add test lake-b lake-b-secret-key
+              mc admin policy attach test lake-a-rw --user lake-a
+              mc admin policy attach test lake-a-ro --user lake-a-readonly
+              mc admin policy attach test lake-b-rw --user lake-b
+              test -z "$(mc ilm rule ls --json test/backups)"
+          volumeMounts:
+            - name: policies
+              mountPath: /policies
+              readOnly: true
+      volumes:
+        - name: policies
+          configMap:
+            name: minio-policies

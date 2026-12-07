@@ -1,0 +1,113 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-scoped-write
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: lake-a
+          image: duckdb/duckdb:1.5.6
+          command: [duckdb, -bail, -c]
+          args:
+            - |
+              INSTALL httpfs;
+              LOAD httpfs;
+              CREATE SECRET storage_secret (
+                TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'), SECRET getenv('S3_SECRET_ACCESS_KEY'),
+                REGION 'us-east-1', ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL true
+              );
+              COPY (SELECT 41::BIGINT AS lake_value)
+                TO 's3://backups/provider-conformance/lake-a/scoped.parquet' (FORMAT PARQUET);
+          env: &scopedA
+            - name: SSL_CERT_FILE
+              value: /cert/ca.pem
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: {name: minio-lake-a, key: AWS_ACCESS_KEY_ID}
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: minio-lake-a, key: AWS_SECRET_ACCESS_KEY}
+          volumeMounts: &caMount
+            - name: ca
+              mountPath: /cert
+              readOnly: true
+        - name: lake-b
+          image: duckdb/duckdb:1.5.6
+          command: [duckdb, -bail, -c]
+          args:
+            - |
+              INSTALL httpfs;
+              LOAD httpfs;
+              CREATE SECRET storage_secret (
+                TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'), SECRET getenv('S3_SECRET_ACCESS_KEY'),
+                REGION 'us-east-1', ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL true
+              );
+              COPY (SELECT 73::BIGINT AS lake_value)
+                TO 's3://backups/provider-conformance/lake-b/scoped.parquet' (FORMAT PARQUET);
+          env:
+            - name: SSL_CERT_FILE
+              value: /cert/ca.pem
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: {name: minio-lake-b, key: AWS_ACCESS_KEY_ID}
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: minio-lake-b, key: AWS_SECRET_ACCESS_KEY}
+          volumeMounts: *caMount
+      volumes:
+        - name: ca
+          secret:
+            secretName: minio-tls
+            items:
+              - key: tls.crt
+                path: ca.pem
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-scoped-read
+spec:
+  parallelism: 3
+  completions: 3
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: reader
+          image: duckdb/duckdb:1.5.6
+          command: [duckdb, -bail, -c]
+          args:
+            - |
+              INSTALL httpfs;
+              LOAD httpfs;
+              CREATE SECRET storage_secret (
+                TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'), SECRET getenv('S3_SECRET_ACCESS_KEY'),
+                REGION 'us-east-1', ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL true
+              );
+              SELECT CASE WHEN min(lake_value) = 41 AND max(lake_value) = 41
+                THEN 1 ELSE error('unexpected scoped lake-a data') END
+                FROM read_parquet('s3://backups/provider-conformance/lake-a/scoped.parquet');
+          env:
+            - name: SSL_CERT_FILE
+              value: /cert/ca.pem
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: {name: minio-lake-a-readonly, key: AWS_ACCESS_KEY_ID}
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: minio-lake-a-readonly, key: AWS_SECRET_ACCESS_KEY}
+          volumeMounts:
+            - name: ca
+              mountPath: /cert
+              readOnly: true
+      volumes:
+        - name: ca
+          secret:
+            secretName: minio-tls
+            items:
+              - key: tls.crt
+                path: ca.pem

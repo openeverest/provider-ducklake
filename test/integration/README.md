@@ -10,8 +10,12 @@ through the OpenEverest controller. CNPG readiness is simulated because its
 operator is intentionally not started in the integration cluster.
 
 The `storage/` suite deploys SeaweedFS and exercises real path-style DuckDB
-writes, prefix separation, and parallel reads. It provides the repeatable
-evidence for capabilities marked `verified` in the backend matrix.
+writes, prefix separation, and parallel reads. The `minio/` suite is the
+production-backend increment: it verifies the certified MinIO version floor
+with custom-CA HTTPS, path-style addressing, lifecycle, versioning/delete
+markers, policy-scoped credentials, concurrency, and retained-object recovery.
+Together they provide the repeatable evidence for capabilities marked
+`verified` in the backend matrix.
 
 ## Layout
 
@@ -25,6 +29,7 @@ test/
       00-assert.yaml           # Step files, prefixed by execution order
       ...
     storage/                   # Real S3-compatible backend conformance
+    minio/                     # Pinned, TLS-enabled MinIO certification
 ```
 
 Each suite is a directory containing one `chainsaw-test.yaml` plus the
@@ -65,6 +70,7 @@ Then:
 make test-integration        # all suites
 make test-integration-core   # just the core suite
 make test-integration-storage # just the storage conformance suite
+make test-integration-minio   # MinIO production-backend conformance
 ```
 
 ## Running in CI

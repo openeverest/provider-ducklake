@@ -42,6 +42,9 @@ compute and allows one or many query/ETL plugins to attach independently.
 - OpenEverest core.
 - CloudNativePG 1.30+ with `Database` and `DatabaseRole` CRDs.
 - An S3-compatible `BackupStorage` using AccessKey authentication.
+- For MinIO certification, MinIO server
+  `RELEASE.2025-04-22T22-12-26Z` or newer. The conformance image currently
+  uses the `-cpuv1` variant of that release.
 - A PostgreSQL catalog OpenEverest `Instance` with backup enabled when using
   provider-managed recovery. Direct CNPG `catalog.cluster` references support
   normal use but cannot publish or coordinate catalog backups.
@@ -104,7 +107,56 @@ unknown or unverified backends fail reconciliation rather than claiming that
 their policy is isolated. The provider does not silently infer that a referenced
 policy is correct: credential issuance and policy audit remain the responsibility
 of the storage control plane. Currently SeaweedFS is the verified backend for
-externally provisioned scoped credentials.
+externally provisioned scoped credentials. MinIO is also verified at the
+certified minimum release.
+
+The following `BackupStorage` shape is compatible with the MinIO conformance
+contract:
+
+```yaml
+spec:
+  backupStorageClassRef:
+    name: s3
+  location:
+    objectStore:
+      bucket: backups
+      prefix: lakes
+  parameters:
+    region: us-east-1
+    endpointURL: https://minio.object-storage.svc:9000
+    forcePathStyle: true
+    implementation: minio
+  authentication:
+    mode: AccessKey
+    credentialsSecretRef:
+      name: minio-bootstrap
+  tls:
+    ca:
+      secretKeyRef:
+        name: minio-ca
+        key: ca.crt
+```
+
+In the DuckLake `Instance`, opt into this certification only for a MinIO
+endpoint that is known to run the floor or a newer release:
+
+```yaml
+parameters:
+  storage:
+    name: minio-s3
+    backendVersion: RELEASE.2025-04-22T22-12-26Z
+```
+
+Without `backendVersion`, MinIO remains `unknown` and scoped credential
+classes or certified recovery cannot be selected. A malformed version is
+rejected; an older, syntactically valid release remains unverified. The
+provider cannot remotely identify a server release, so this declaration must
+come from the storage control plane that created the endpoint.
+
+`spec.tls.insecureSkipVerify` is intentionally unsupported. Custom CA
+certificates are copied into the provider connection Secret as
+`storageCABundle`; consumers must configure their DuckDB/OpenSSL trust store
+from that bundle. The initialization Job does so automatically.
 
 See [examples/](examples/) and the generated contract in
 [definition/](definition/).
@@ -133,7 +185,8 @@ To recover:
    Backup or the source Instance and target time.
 4. Keep the source `parameters.storage.name`; the provider restores the catalog
    to a new, provider-owned PostgreSQL Instance and reuses the original
-   database, role, metadata schema, and retained object prefix.
+   database, role, metadata schema, retained object prefix, and (when present)
+   the certified `storage.backendVersion`.
 
 The Restore does not become successful until the recovered catalog Instance is
 ready. The DuckLake initialization Job then verifies that DuckDB can attach the
@@ -157,20 +210,34 @@ contract. `unknown` means the provider has not certified that guarantee and
 must not be interpreted as supported. `verified` means a repeatable lifecycle
 probe exists in this repository.
 
-| Backend | Basic lifecycle | Prefix isolation | Versioning / delete markers | Scoped credentials | Recovery |
-| --- | --- | --- | --- | --- | --- |
-| AWS S3 | unknown | unknown | unknown | unknown | unknown |
-| MinIO | unknown | unknown | unknown | unknown | unknown |
-| Ceph | unknown | unknown | unknown | unknown | unknown |
-| GCS S3 interoperability | unknown | unknown | unknown | unknown | unknown |
-| SeaweedFS | verified | verified | unknown | verified for externally provisioned Secrets | verified for provider-retained objects |
-| Generic `other` | unknown | unknown | unknown | unknown | unknown |
+| Backend | Basic lifecycle | TLS / path style | Prefix isolation | Concurrent I/O | Versioning / delete markers | Scoped credentials | Lifecycle-rule safety | Recovery |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| AWS S3 | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
+| **MinIO >= RELEASE.2025-04-22T22-12-26Z** | verified | verified with custom CA | verified | verified | verified | verified for externally provisioned Secrets | verified: provider does not manage rules | verified for retained objects |
+| Ceph | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
+| GCS S3 interoperability | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
+| SeaweedFS | verified | unknown | verified | verified | unknown | verified for externally provisioned Secrets | unknown | verified for retained objects |
+| Generic `other` | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
 
-Only capability-marked operations are promised. In particular, `verified`
-basic lifecycle or prefix isolation does **not** imply versioning, credential
-scoping, or point-in-time recovery. The Batch 1 conformance suite expands this
-matrix; an unsupported or unverified capability must remain explicit rather
-than falling back silently.
+Only capability-marked operations are promised. The MinIO suite verifies
+DuckDB 1.5.6 against MinIO  `RELEASE.2025-04-22T22-12-26Z` over HTTPS with
+path-style URLs, including two isolated prefixes, parallel readers and
+writers, scoped read/write/read-only policies, overwrite versions, delete
+markers, marker removal, a restored catalog reading retained Parquet data,
+and the absence of provider-created lifecycle rules. It is not AWS S3
+certification and does not imply compatibility with another S3 implementation.
+
+MinIO scoped policies are test fixtures, not cloud policy generation. The
+provider accepts credentials from an operator-provisioned Secret but does not
+create users, buckets, policies, lifecycle rules, or IAM bindings. Production
+policy generation for AWS, an identity provider, or another MinIO control
+plane must remain in that system's reviewed infrastructure code.
+
+Lifecycle certification means only that the provider neither reads nor
+manages lifecycle rules and the tested bucket remains rule-free. External
+expiration, transition, abort, noncurrent-version, legal-hold, object-lock,
+replication, and encryption policies are not certified; rules must not expire
+or transition any object referenced by the oldest recoverable catalog.
 
 ## Recovery contract
 
@@ -185,9 +252,9 @@ The provider never expires DuckLake snapshots or deletes object files. For a
 backend with verified recovery support, the connection Secret reports
 `recoveryState=configured` with the oldest and latest catalog restore times,
 the selected catalog backup storage, and
-`recoveryObjectRetention=provider-retain-all`. SeaweedFS is currently the only
-verified retained-object backend, proven by restoring a catalog database and
-reading the DuckLake table through the restored metadata.
+`recoveryObjectRetention=provider-retain-all`. SeaweedFS and the certified
+MinIO minimum are verified retained-object backends, proven by restoring a
+catalog database and reading the DuckLake table through the restored metadata.
 
 `configured` means the provider's retention policy and the catalog's reported
 window are compatible. It is not a continuous integrity probe: missing or
@@ -200,6 +267,13 @@ outside this guarantee. A direct `catalog.cluster` reference is also
 unsupported for recovery status because the provider cannot observe its
 OpenEverest PITR window. Such configurations remain usable but publish an
 explicit unsupported recovery contract.
+
+MinIO's tested versioning semantics are explicit: an ordinary `DeleteObject`
+creates a current delete marker, the previous data versions remain available
+by version ID, and removing the marker exposes the latest retained version.
+The provider itself does not request versions, remove delete markers, or
+promise object rollback. Object lock, version retention, replication, and
+distributed MinIO deployment behavior remain unknown.
 
 No automatic GC or snapshot expiry may be added while its oldest candidate
 object predates the reported catalog recovery window. Cleanup work must
@@ -227,6 +301,15 @@ covered by that matrix. Clients should reload the connection Secret after a
 credential rotation: the provider updates all material atomically in
 Kubernetes, but it cannot keep a retired catalog password or object credential
 valid in an external system.
+
+## Explicit non-certification
+
+This increment certifies one local, single-node MinIO implementation and
+version floor. The following remain unknown and are not promised: AWS S3,
+Ceph, GCS S3 interoperability, generic `other` endpoints, MinIO clusters using
+distributed/erasure deployment, MinIO over virtual-host-style URLs, STS or
+workload identity, customer-managed KMS, object lock, replication, external
+tenant provisioning, and backend versions older than the certified minimum.
 
 ## Connection contract
 

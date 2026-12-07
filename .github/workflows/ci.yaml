@@ -112,3 +112,12 @@ jobs:
       make_target: test-integration-storage
       suite: storage
     secrets: inherit
+
+  test-integration-minio:
+    name: Integration / MinIO
+    needs: [lint, build, verify]
+    uses: ./.github/workflows/integration-test.yaml
+    with:
+      make_target: test-integration-minio
+      suite: minio
+    secrets: inherit

@@ -151,6 +151,10 @@ test-integration-core: ## Run core integration tests.
 test-integration-storage: ## Run object-storage conformance tests.
 	. ./test/vars.sh && chainsaw test --config ./test/integration/.chainsaw.yaml ./test/integration/storage
 
+.PHONY: test-integration-minio
+test-integration-minio: ## Run MinIO production-backend conformance tests.
+	. ./test/vars.sh && chainsaw test --config ./test/integration/.chainsaw.yaml ./test/integration/minio
+
 .PHONY: load-image
 load-image: ## Import the provider image (IMG) into the k3d cluster.
 	k3d image import ${IMG} -c ${K3D_CLUSTER_NAME}

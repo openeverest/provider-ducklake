@@ -58,6 +58,12 @@ type StorageReference struct {
 	// +optional
 	Backend string `json:"backend,omitempty"`
 
+	// BackendVersion declares the S3 server release when certification is
+	// version-gated. MinIO capabilities remain unknown unless this is at least
+	// the provider's documented certified minimum.
+	// +optional
+	BackendVersion string `json:"backendVersion,omitempty"`
+
 	// CredentialClass requests the least-privileged storage credential the
 	// provider should publish. Bootstrap is the default and uses the referenced
 	// BackupStorage credential. Non-bootstrap classes require a concrete backend

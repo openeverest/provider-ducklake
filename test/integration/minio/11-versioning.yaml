@@ -1,0 +1,36 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-versioning-delete-marker
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: mc
+          image: minio/mc:RELEASE.2025-02-08T19-14-21Z
+          command: [sh, -ec]
+          args:
+            - |
+              mc alias set test https://minio:9000 minioadmin minioadmin --insecure
+              printf 'version-one' > /work/object.txt
+              mc cp /work/object.txt test/backups/provider-conformance/lake-a/versioned.txt
+              printf 'version-two' > /work/object.txt
+              mc cp /work/object.txt test/backups/provider-conformance/lake-a/versioned.txt
+              versions="$(mc ls --versions --json test/backups/provider-conformance/lake-a/versioned.txt)"
+              test "$(printf '%s\n' "$versions" | grep -c '"isDeleteMarker":false')" -ge 2
+              mc rm test/backups/provider-conformance/lake-a/versioned.txt
+              ! mc stat test/backups/provider-conformance/lake-a/versioned.txt
+              marker="$(mc ls --versions --json test/backups/provider-conformance/lake-a/versioned.txt \
+                | grep '"isDeleteMarker":true' \
+                | sed -n 's/.*"versionID":"\([^"]*\)".*/\1/p')"
+              test -n "$marker"
+              mc rm --version-id "$marker" test/backups/provider-conformance/lake-a/versioned.txt
+              test "$(mc cat test/backups/provider-conformance/lake-a/versioned.txt)" = version-two
+          volumeMounts:
+            - name: work
+              mountPath: /work
+      volumes:
+        - name: work
+          emptyDir: {}

@@ -1,0 +1,88 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-recovery-restore
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      initContainers:
+        - name: restore-catalog
+          image: postgres:17-alpine
+          command: [sh, -ec]
+          args:
+            - |
+              PGPASSWORD="$POSTGRES_PASSWORD" pg_dump \
+                -h ducklake-catalog -U postgres -d ducklake \
+                --format=custom --file=/backup/catalog.dump
+              PGPASSWORD="$POSTGRES_PASSWORD" createdb \
+                -h ducklake-catalog -U postgres ducklake_restored_minio
+              PGPASSWORD="$POSTGRES_PASSWORD" pg_restore \
+                -h ducklake-catalog -U postgres -d ducklake_restored_minio \
+                --no-owner --no-privileges /backup/catalog.dump
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ducklake-catalog-credentials
+                  key: POSTGRES_PASSWORD
+          volumeMounts:
+            - name: backup
+              mountPath: /backup
+      containers:
+        - name: read-restored
+          image: duckdb/duckdb:1.5.6
+          command: [duckdb, -bail, -c]
+          args:
+            - |
+              INSTALL httpfs;
+              INSTALL postgres;
+              INSTALL ducklake;
+              LOAD httpfs;
+              LOAD postgres;
+              LOAD ducklake;
+              CREATE SECRET catalog_secret (
+                TYPE postgres, HOST 'ducklake-catalog', PORT 5432,
+                DATABASE 'ducklake_restored_minio', USER 'postgres',
+                PASSWORD 'ducklake-catalog-password'
+              );
+              CREATE SECRET storage_secret (
+                TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'), SECRET getenv('S3_SECRET_ACCESS_KEY'),
+                REGION 'us-east-1', ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL true
+              );
+              ATTACH 'ducklake:postgres:' AS lake (
+                DATA_PATH 's3://backups/provider-conformance/recovery/',
+                META_SECRET 'catalog_secret',
+                METADATA_SCHEMA 'ducklake_recovery_probe',
+                DATA_INLINING_ROW_LIMIT 0
+              );
+              SELECT CASE
+                WHEN min(lake_value) = 4242 AND max(lake_value) = 4242 THEN 1
+                ELSE error('restored MinIO DuckLake table is not readable')
+              END
+              FROM lake.recovery_probe;
+          env:
+            - name: SSL_CERT_FILE
+              value: /cert/ca.pem
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: {name: minio-lake-a, key: AWS_ACCESS_KEY_ID}
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: minio-lake-a, key: AWS_SECRET_ACCESS_KEY}
+          volumeMounts:
+            - name: backup
+              mountPath: /backup
+            - name: ca
+              mountPath: /cert
+              readOnly: true
+      volumes:
+        - name: backup
+          emptyDir: {}
+        - name: ca
+          secret:
+            secretName: minio-tls
+            items:
+              - key: tls.crt
+                path: ca.pem

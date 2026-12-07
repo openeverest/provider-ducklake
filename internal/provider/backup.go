@@ -37,21 +37,22 @@ var (
 )
 
 type recoveryManifest struct {
-	SourceInstance    string                     `json:"sourceInstance"`
-	CatalogInstance   string                     `json:"catalogInstance"`
-	CatalogSpec       corev1alpha1.InstanceSpec  `json:"catalogSpec"`
-	Database          string                     `json:"database"`
-	Role              string                     `json:"role"`
-	MetadataSchema    string                     `json:"metadataSchema"`
-	StorageName       string                     `json:"storageName"`
-	Prefix            string                     `json:"prefix"`
-	ParameterPrefix   string                     `json:"parameterPrefix"`
-	StorageBackend    string                     `json:"storageBackend"`
-	StorageRecovery   string                     `json:"storageRecovery"`
-	ComponentVersion  string                     `json:"componentVersion"`
-	ComponentImage    string                     `json:"componentImage"`
-	CatalogBackup     string                     `json:"catalogBackup,omitempty"`
-	CatalogDataSource *backupv1alpha1.DataSource `json:"catalogDataSource,omitempty"`
+	SourceInstance        string                     `json:"sourceInstance"`
+	CatalogInstance       string                     `json:"catalogInstance"`
+	CatalogSpec           corev1alpha1.InstanceSpec  `json:"catalogSpec"`
+	Database              string                     `json:"database"`
+	Role                  string                     `json:"role"`
+	MetadataSchema        string                     `json:"metadataSchema"`
+	StorageName           string                     `json:"storageName"`
+	Prefix                string                     `json:"prefix"`
+	ParameterPrefix       string                     `json:"parameterPrefix"`
+	StorageBackend        string                     `json:"storageBackend"`
+	StorageBackendVersion string                     `json:"storageBackendVersion,omitempty"`
+	StorageRecovery       string                     `json:"storageRecovery"`
+	ComponentVersion      string                     `json:"componentVersion"`
+	ComponentImage        string                     `json:"componentImage"`
+	CatalogBackup         string                     `json:"catalogBackup,omitempty"`
+	CatalogDataSource     *backupv1alpha1.DataSource `json:"catalogDataSource,omitempty"`
 }
 
 // SyncBackup creates a catalog Backup on the referenced PostgreSQL Instance.
@@ -231,19 +232,20 @@ func buildRecoveryManifestForInstance(
 			catalog.Name)
 	}
 	return &recoveryManifest{
-		SourceInstance:   source.Name,
-		CatalogInstance:  catalog.Name,
-		CatalogSpec:      catalog.DeepCopy().Spec,
-		Database:         desired.database,
-		Role:             desired.role,
-		MetadataSchema:   desired.metadataSchema,
-		StorageName:      desired.parameters.Storage.Name,
-		Prefix:           desired.prefix,
-		ParameterPrefix:  strings.Trim(desired.parameters.Prefix, "/"),
-		StorageBackend:   desired.storageBackend.Name,
-		StorageRecovery:  desired.storageBackend.Recovery.String(),
-		ComponentVersion: desired.ducklakeVersion,
-		ComponentImage:   desired.image,
+		SourceInstance:        source.Name,
+		CatalogInstance:       catalog.Name,
+		CatalogSpec:           catalog.DeepCopy().Spec,
+		Database:              desired.database,
+		Role:                  desired.role,
+		MetadataSchema:        desired.metadataSchema,
+		StorageName:           desired.parameters.Storage.Name,
+		Prefix:                desired.prefix,
+		ParameterPrefix:       strings.Trim(desired.parameters.Prefix, "/"),
+		StorageBackend:        desired.storageBackend.Name,
+		StorageBackendVersion: desired.storageBackendVersion,
+		StorageRecovery:       desired.storageBackend.Recovery.String(),
+		ComponentVersion:      desired.ducklakeVersion,
+		ComponentImage:        desired.image,
 	}, nil
 }
 
