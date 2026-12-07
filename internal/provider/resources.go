@@ -528,7 +528,7 @@ func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
 						Command: []string{"/bin/sh"},
 						Args: []string{
 							"-ec",
-							`duckdb -noheader -list -bail -c "$1" > /dev/termination-log`,
+							operationRunnerScript,
 							"duckdb-initialize",
 							initializationSQL,
 						},
@@ -563,30 +563,8 @@ func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
 			},
 		},
 	}
-	if len(desired.storageCABundle) != 0 {
-		container := &job.Spec.Template.Spec.Containers[0]
-		container.Env = append(container.Env, corev1.EnvVar{
-			Name:  "SSL_CERT_FILE",
-			Value: "/var/run/ducklake/storage/ca.pem",
-		})
-		container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
-			Name:      "storage-ca",
-			MountPath: "/var/run/ducklake/storage",
-			ReadOnly:  true,
-		})
-		job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
-			Name: "storage-ca",
-			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{
-					SecretName: secretName,
-					Items: []corev1.KeyToPath{{
-						Key:  "storageCABundle",
-						Path: "ca.pem",
-					}},
-				},
-			},
-		})
-	}
+	addStorageCABundleToPod(
+		&job.Spec.Template.Spec, secretName, desired.storageCABundle)
 	job.Labels = labels
 	job.Labels["ducklake.openeverest.io/initialization"] = "true"
 	job.Labels["ducklake.openeverest.io/initialization-revision"] = revision

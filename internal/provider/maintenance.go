@@ -26,23 +26,29 @@ const (
 	defaultOrphanGraceSeconds       = 7 * 24 * 60 * 60
 	maintenanceAdvisoryClass        = 1145452114
 	maintenanceAdvisoryKey          = 176858096
-	maintenanceSQLContractRevision  = "v1"
+	maintenanceSQLContractRevision  = "v2"
 )
 
 type maintenanceReport struct {
-	Kind                   string `json:"kind"`
-	Revision               string `json:"revision"`
-	Mode                   string `json:"mode"`
-	State                  string `json:"state"`
-	ObservedAt             string `json:"observedAt"`
-	RecoveryFloor          string `json:"recoveryFloor"`
-	SnapshotFloor          string `json:"snapshotFloor"`
-	OrphanFloor            string `json:"orphanFloor"`
-	CandidateSnapshots     int64  `json:"candidateSnapshots"`
-	CandidateCompactTables int64  `json:"candidateCompactTables"`
-	ReclaimedBytes         int64  `json:"reclaimedBytes"`
-	BeforeBytes            int64  `json:"beforeBytes"`
-	AfterBytes             int64  `json:"afterBytes"`
+	Kind                    string `json:"kind"`
+	Revision                string `json:"revision"`
+	Mode                    string `json:"mode"`
+	State                   string `json:"state"`
+	ObservedAt              string `json:"observedAt"`
+	RecoveryFloor           string `json:"recoveryFloor"`
+	SnapshotFloor           string `json:"snapshotFloor"`
+	OrphanFloor             string `json:"orphanFloor"`
+	CandidateSnapshots      int64  `json:"candidateSnapshots"`
+	CandidateCompactTables  int64  `json:"candidateCompactTables"`
+	CandidateScheduledFiles int64  `json:"candidateScheduledFiles"`
+	CandidateScheduledBytes int64  `json:"candidateScheduledBytes"`
+	CandidateOrphans        int64  `json:"candidateOrphans"`
+	CandidateOrphanBytes    int64  `json:"candidateOrphanBytes"`
+	DeletedScheduledFiles   int64  `json:"deletedScheduledFiles"`
+	DeletedScheduledBytes   int64  `json:"deletedScheduledBytes"`
+	DeletedOrphans          int64  `json:"deletedOrphans"`
+	DeletedOrphanBytes      int64  `json:"deletedOrphanBytes"`
+	ReclaimedBytes          int64  `json:"reclaimedBytes"`
 }
 
 type maintenanceSafety struct {
@@ -259,37 +265,51 @@ func maintenanceSQL(
 	}
 	actions := make([]string, 0, 3)
 	destructive := mode == maintenanceModeDestructive && destructiveSafe
+	preScheduled := "CREATE TEMP TABLE maintenance_scheduled_candidates(path VARCHAR);"
+	preScheduledSizes := "CREATE TEMP TABLE maintenance_scheduled_sizes(path VARCHAR, size BIGINT);"
+	preOrphans := "CREATE TEMP TABLE maintenance_orphan_candidates(path VARCHAR);"
+	preOrphanSizes := "CREATE TEMP TABLE maintenance_orphan_sizes(path VARCHAR, size BIGINT);"
+	if spec.ExpireSnapshots || spec.Compact {
+		preScheduled = "CREATE TEMP TABLE maintenance_scheduled_candidates AS SELECT path FROM ducklake_cleanup_old_files('lake', dry_run => true, older_than => (SELECT orphan_floor FROM maintenance_policy));"
+		preScheduledSizes = "CREATE TEMP TABLE maintenance_scheduled_sizes AS SELECT filename AS path, size::BIGINT AS size FROM read_blob(coalesce((SELECT list(path) FROM maintenance_scheduled_candidates), []::VARCHAR[]));"
+	}
+	if spec.CleanupOrphans {
+		preOrphans = "CREATE TEMP TABLE maintenance_orphan_candidates AS SELECT path FROM ducklake_delete_orphaned_files('lake', dry_run => true, older_than => (SELECT orphan_floor FROM maintenance_policy));"
+		preOrphanSizes = "CREATE TEMP TABLE maintenance_orphan_sizes AS SELECT filename AS path, size::BIGINT AS size FROM read_blob(coalesce((SELECT list(path) FROM maintenance_orphan_candidates), []::VARCHAR[]));"
+	}
 	if spec.ExpireSnapshots {
 		if destructive {
 			actions = append(actions,
-				"SELECT * FROM ducklake_expire_snapshots('lake', older_than => (SELECT snapshot_floor FROM maintenance_policy));")
+				"CREATE TEMP TABLE maintenance_expired_snapshots AS SELECT * FROM ducklake_expire_snapshots('lake', older_than => (SELECT snapshot_floor FROM maintenance_policy));")
 		}
 	}
 	if spec.Compact && destructive {
-		actions = append(actions, "SELECT * FROM ducklake_merge_adjacent_files('lake');")
+		actions = append(actions,
+			"CREATE TEMP TABLE maintenance_compacted_files AS SELECT * FROM ducklake_merge_adjacent_files('lake');")
 	}
-	if spec.CleanupOrphans {
-		actions = append(actions, fmt.Sprintf(
-			"SELECT * FROM ducklake_cleanup_old_files('lake', cleanup_all => false, dry_run => %t, older_than => (SELECT orphan_floor FROM maintenance_policy));",
-			!destructive))
+	if destructive && (spec.ExpireSnapshots || spec.Compact) {
+		actions = append(actions,
+			"CREATE TEMP TABLE maintenance_scheduled_deleted AS SELECT path FROM ducklake_cleanup_old_files('lake', dry_run => false, older_than => (SELECT orphan_floor FROM maintenance_policy));")
+	} else {
+		actions = append(actions,
+			"CREATE TEMP TABLE maintenance_scheduled_deleted(path VARCHAR);")
+	}
+	if spec.CleanupOrphans && destructive {
+		actions = append(actions,
+			"CREATE TEMP TABLE maintenance_orphans_deleted AS SELECT path FROM ducklake_delete_orphaned_files('lake', dry_run => false, older_than => (SELECT orphan_floor FROM maintenance_policy));")
+	} else {
+		actions = append(actions,
+			"CREATE TEMP TABLE maintenance_orphans_deleted(path VARCHAR);")
 	}
 	lockSQL := ""
 	if safety.Safe {
 		lockSQL = fmt.Sprintf(`
 ATTACH '' AS maintenance_catalog (TYPE postgres, SECRET catalog_secret);
-BEGIN TRANSACTION;
 CREATE TEMP TABLE maintenance_lock AS
 SELECT CASE WHEN locked THEN 1 ELSE error('DuckLake maintenance lock is already held') END AS acquired
 FROM postgres_query('maintenance_catalog',
-  'SELECT pg_try_advisory_xact_lock(%d, %d) AS locked');
+  'SELECT pg_try_advisory_lock(%d, %d) AS locked');
 `, maintenanceAdvisoryClass, maintenanceAdvisoryKey)
-	}
-	after := "SELECT * FROM maintenance_before;"
-	if destructive {
-		after = `SELECT
-  coalesce(sum(file_size_bytes), 0)::BIGINT +
-  coalesce(sum(delete_file_size_bytes), 0)::BIGINT AS total_bytes
-FROM ducklake_table_info('lake');`
 	}
 	actionSQL := strings.Join(actions, "\n")
 	candidateSnapshots := "0::BIGINT"
@@ -300,9 +320,14 @@ FROM ducklake_table_info('lake');`
 	if spec.Compact {
 		candidateCompactTables = "(SELECT count(*)::BIGINT FROM ducklake_table_info('lake') WHERE file_count > 1)"
 	}
-	commit := ""
+	unlockSQL := ""
 	if safety.Safe {
-		commit = "COMMIT;"
+		unlockSQL = fmt.Sprintf(`
+CREATE TEMP TABLE maintenance_unlock AS
+SELECT unlocked
+FROM postgres_query('maintenance_catalog',
+  'SELECT pg_advisory_unlock(%d, %d) AS unlocked');
+`, maintenanceAdvisoryClass, maintenanceAdvisoryKey)
 	}
 	return operationAttachSQL + fmt.Sprintf(`
 %s
@@ -319,13 +344,12 @@ SELECT
       THEN now() - (%d * INTERVAL '1 second')
     ELSE %s
   END AS orphan_floor;
-CREATE TEMP TABLE maintenance_before AS
-SELECT
-  coalesce(sum(file_size_bytes), 0)::BIGINT +
-  coalesce(sum(delete_file_size_bytes), 0)::BIGINT AS total_bytes
-FROM ducklake_table_info('lake');
 %s
-CREATE TEMP TABLE maintenance_after AS
+%s
+%s
+%s
+CREATE TEMP TABLE maintenance_candidate_counts AS
+SELECT %s AS snapshots, %s AS compact_tables;
 %s
 %s
 SELECT to_json(struct_pack(
@@ -337,23 +361,43 @@ SELECT to_json(struct_pack(
   recoveryFloor := (SELECT strftime(recovery_floor AT TIME ZONE 'UTC', '%%Y-%%m-%%dT%%H:%%M:%%SZ') FROM maintenance_policy),
   snapshotFloor := (SELECT strftime(snapshot_floor AT TIME ZONE 'UTC', '%%Y-%%m-%%dT%%H:%%M:%%SZ') FROM maintenance_policy),
   orphanFloor := (SELECT strftime(orphan_floor AT TIME ZONE 'UTC', '%%Y-%%m-%%dT%%H:%%M:%%SZ') FROM maintenance_policy),
-  candidateSnapshots := %s,
-  candidateCompactTables := %s,
-  beforeBytes := (SELECT total_bytes FROM maintenance_before),
-  afterBytes := (SELECT total_bytes FROM maintenance_after),
-  reclaimedBytes := greatest(0, (SELECT total_bytes FROM maintenance_before) - (SELECT total_bytes FROM maintenance_after))
+  candidateSnapshots := (SELECT snapshots FROM maintenance_candidate_counts),
+  candidateCompactTables := (SELECT compact_tables FROM maintenance_candidate_counts),
+  candidateScheduledFiles := (SELECT count(*)::BIGINT FROM maintenance_scheduled_candidates),
+  candidateScheduledBytes := (SELECT coalesce(sum(size), 0)::BIGINT FROM maintenance_scheduled_sizes),
+  candidateOrphans := (SELECT count(*)::BIGINT FROM maintenance_orphan_candidates),
+  candidateOrphanBytes := (SELECT coalesce(sum(size), 0)::BIGINT FROM maintenance_orphan_sizes),
+  deletedScheduledFiles := (SELECT count(*)::BIGINT FROM maintenance_scheduled_deleted),
+  deletedScheduledBytes := (SELECT coalesce(sum(candidate.size), 0)::BIGINT FROM maintenance_scheduled_deleted deleted JOIN maintenance_scheduled_sizes candidate USING (path)),
+  deletedOrphans := (SELECT count(*)::BIGINT FROM maintenance_orphans_deleted),
+  deletedOrphanBytes := (SELECT coalesce(sum(candidate.size), 0)::BIGINT FROM maintenance_orphans_deleted deleted JOIN maintenance_orphan_sizes candidate USING (path)),
+  reclaimedBytes := (
+    SELECT coalesce(sum(candidate.size), 0)::BIGINT
+    FROM (
+      SELECT candidate.path, candidate.size
+      FROM maintenance_scheduled_deleted deleted
+      JOIN maintenance_scheduled_sizes candidate USING (path)
+      UNION ALL
+      SELECT candidate.path, candidate.size
+      FROM maintenance_orphans_deleted deleted
+      JOIN maintenance_orphan_sizes candidate USING (path)
+    ) candidate
+  )
 ))::VARCHAR;`,
 		lockSQL,
 		recoveryFloor,
 		retention, recoveryFloor, retention, recoveryFloor,
 		orphanGrace, recoveryFloor, orphanGrace, recoveryFloor,
-		actionSQL,
-		after,
-		commit,
-		sqlStringLiteral(revision),
-		sqlStringLiteral(mode),
+		preScheduled,
+		preScheduledSizes,
+		preOrphans,
+		preOrphanSizes,
 		candidateSnapshots,
 		candidateCompactTables,
+		actionSQL,
+		unlockSQL,
+		sqlStringLiteral(revision),
+		sqlStringLiteral(mode),
 	)
 }
 
@@ -430,6 +474,14 @@ func maintenanceStatusDetails(
 	details["maintenanceOrphanFloor"] = report.OrphanFloor
 	details["maintenanceCandidateSnapshots"] = strconv.FormatInt(report.CandidateSnapshots, 10)
 	details["maintenanceCandidateCompactTables"] = strconv.FormatInt(report.CandidateCompactTables, 10)
+	details["maintenanceCandidateScheduledFiles"] = strconv.FormatInt(report.CandidateScheduledFiles, 10)
+	details["maintenanceCandidateScheduledBytes"] = strconv.FormatInt(report.CandidateScheduledBytes, 10)
+	details["maintenanceCandidateOrphans"] = strconv.FormatInt(report.CandidateOrphans, 10)
+	details["maintenanceCandidateOrphanBytes"] = strconv.FormatInt(report.CandidateOrphanBytes, 10)
+	details["maintenanceDeletedScheduledFiles"] = strconv.FormatInt(report.DeletedScheduledFiles, 10)
+	details["maintenanceDeletedScheduledBytes"] = strconv.FormatInt(report.DeletedScheduledBytes, 10)
+	details["maintenanceDeletedOrphans"] = strconv.FormatInt(report.DeletedOrphans, 10)
+	details["maintenanceDeletedOrphanBytes"] = strconv.FormatInt(report.DeletedOrphanBytes, 10)
 	details["maintenanceReclaimedBytes"] = strconv.FormatInt(report.ReclaimedBytes, 10)
 	observeMaintenance(c, report, false, effective)
 	return details, nil

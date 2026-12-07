@@ -47,7 +47,7 @@ func TestInventoryStatusPublishesBoundedStaleReport(t *testing.T) {
 		DeleteFiles:      3,
 		DataBytes:        4096,
 		DeleteBytes:      512,
-		LastWrite:        observed.Add(time.Hour).Format(time.RFC3339),
+		LastWrite:        observed.Format(time.RFC3339),
 		CatalogReachable: true,
 		StorageReachable: true,
 	})
@@ -141,6 +141,9 @@ func TestMaintenanceSQLKeepsDestructiveFunctionsOutOfReport(t *testing.T) {
 		RecoveryFloor: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 	}
 	report := maintenanceSQL(desired, "revision", maintenanceModeReport, safety, true)
+	if strings.Contains(report, "%!") {
+		t.Fatalf("maintenance SQL contains formatting error: %s", report)
+	}
 	for _, forbidden := range []string{
 		"ducklake_expire_snapshots(",
 		"ducklake_merge_adjacent_files(",
@@ -149,31 +152,240 @@ func TestMaintenanceSQLKeepsDestructiveFunctionsOutOfReport(t *testing.T) {
 			t.Fatalf("report SQL contains destructive function %q", forbidden)
 		}
 	}
-	if !strings.Contains(report, "ducklake_cleanup_old_files('lake'") ||
+	if !strings.Contains(report, "ducklake_delete_orphaned_files('lake'") ||
 		!strings.Contains(report, "dry_run => true") {
 		t.Fatal("orphan report did not use the extension dry-run")
 	}
-	if !strings.Contains(report, "pg_try_advisory_xact_lock") {
+	if !strings.Contains(report, "pg_try_advisory_lock") {
 		t.Fatal("maintenance report did not acquire the catalog concurrency lock")
 	}
 	if !strings.Contains(report, "revision := 'revision'") ||
 		!strings.Contains(report, "mode := 'report'") ||
-		!strings.Contains(report, "candidateSnapshots := (SELECT count(*)") {
+		!strings.Contains(report, "candidateSnapshots := (SELECT snapshots") {
 		t.Fatal("maintenance report fields were not rendered in the declared order")
 	}
 
 	destructive := maintenanceSQL(
 		desired, "revision", maintenanceModeDestructive, safety, true)
+	if strings.Contains(destructive, "%!") {
+		t.Fatalf("maintenance SQL contains formatting error: %s", destructive)
+	}
 	for _, required := range []string{
 		"ducklake_expire_snapshots(",
 		"ducklake_merge_adjacent_files(",
 		"dry_run => false",
+		"ducklake_delete_orphaned_files(",
+		"candidateOrphanBytes",
+		"deletedScheduledBytes",
+		"deletedOrphanBytes",
 		"reclaimedBytes",
 	} {
 		if !strings.Contains(destructive, required) {
 			t.Fatalf("destructive SQL is missing %q", required)
 		}
 	}
+	if strings.Contains(destructive, "maintenance_after") ||
+		strings.Contains(destructive, "(SELECT total_bytes FROM maintenance_before)") {
+		t.Fatal("destructive SQL derives reclaimed bytes from mutable post-state")
+	}
+	for _, sequence := range [][2]string{
+		{"CREATE TEMP TABLE maintenance_candidate_counts", "CREATE TEMP TABLE maintenance_expired_snapshots"},
+		{"CREATE TEMP TABLE maintenance_scheduled_candidates", "CREATE TEMP TABLE maintenance_scheduled_deleted"},
+		{"CREATE TEMP TABLE maintenance_orphan_candidates", "CREATE TEMP TABLE maintenance_orphans_deleted"},
+	} {
+		before := strings.Index(destructive, sequence[0])
+		after := strings.Index(destructive, sequence[1])
+		if before < 0 || after < 0 || before >= after {
+			t.Fatalf("SQL does not capture %q before %q", sequence[0], sequence[1])
+		}
+	}
+	if strings.Contains(report, "SELECT * FROM ducklake_") {
+		t.Fatal("raw maintenance action rows can reach command output")
+	}
+}
+
+func TestOperationReportIsSingleBoundedRedactedJSON(t *testing.T) {
+	t.Parallel()
+
+	var report inventoryReport
+	large := strings.Repeat("x", maxOperationReportBytes+1)
+	if err := decodeOperationReport(large, &report); err == nil ||
+		!strings.Contains(err.Error(), "maximum") {
+		t.Fatalf("large report error = %v", err)
+	}
+	for _, raw := range []string{
+		`{"kind":"inventory","path":"s3://private/bucket/table.parquet"}`,
+		"prefix\n" + `{"kind":"inventory"}`,
+		`{"kind":"inventory"} trailing`,
+	} {
+		if err := decodeOperationReport(raw, &inventoryReport{}); err == nil {
+			t.Fatalf("accepted non-redacted or multi-value report %q", raw)
+		}
+	}
+	for _, required := range []string{
+		`report="$(duckdb`,
+		`wc -c`,
+		`-gt 4096`,
+		`line_count`,
+		`printf '%s' "$report" > /dev/termination-log`,
+	} {
+		if !strings.Contains(operationRunnerScript, required) {
+			t.Fatalf("runner is missing bounded-report guard %q", required)
+		}
+	}
+	if strings.Contains(operationRunnerScript,
+		`duckdb -noheader -list -bail -c "$1" > /dev/termination-log`) {
+		t.Fatal("runner streams DuckDB action output directly to termination log")
+	}
+}
+
+func TestOperationPodCarriesCertifiedStorageCA(t *testing.T) {
+	t.Parallel()
+
+	desired := inventoryTestDesired()
+	desired.storageCABundle = []byte("certified CA")
+	pod := operationPodTemplate(desired, nil, "SELECT 1")
+
+	if len(pod.Spec.Volumes) != 1 ||
+		pod.Spec.Volumes[0].Secret == nil ||
+		pod.Spec.Volumes[0].Secret.SecretName != runtimeSecretName(desired.instanceName) {
+		t.Fatalf("operation Pod did not mount the runtime storage CA: %+v", pod.Spec.Volumes)
+	}
+	found := false
+	for _, env := range pod.Spec.Containers[0].Env {
+		if env.Name == "SSL_CERT_FILE" &&
+			env.Value == "/var/run/ducklake/storage/ca.pem" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("operation Pod does not configure the custom storage CA")
+	}
+}
+
+func TestValidateInventoryTimesAndTrustedFreshness(t *testing.T) {
+	t.Parallel()
+
+	completedAt := time.Now().UTC().Truncate(time.Second)
+	withinSkew := inventoryReport{
+		Kind:       "inventory",
+		ObservedAt: completedAt.Add(inventoryClockSkewTolerance).Format(time.RFC3339),
+		LastWrite:  completedAt.Add(-time.Minute).Format(time.RFC3339),
+	}
+	if err := validateInventoryTimes(&withinSkew, completedAt); err != nil {
+		t.Fatalf("within-tolerance timestamps rejected: %v", err)
+	}
+
+	for _, report := range []inventoryReport{
+		{ObservedAt: "not-a-time"},
+		{ObservedAt: completedAt.Add(inventoryClockSkewTolerance + time.Second).Format(time.RFC3339)},
+		{
+			ObservedAt: completedAt.Format(time.RFC3339),
+			LastWrite:  "not-a-time",
+		},
+		{
+			ObservedAt: completedAt.Format(time.RFC3339),
+			LastWrite:  completedAt.Add(inventoryClockSkewTolerance + time.Second).Format(time.RFC3339),
+		},
+	} {
+		if err := validateInventoryTimes(&report, completedAt); err == nil {
+			t.Fatalf("accepted invalid inventory times: %+v", report)
+		}
+	}
+
+	desired := inventoryTestDesired()
+	oldCompletion := completedAt.Add(-2 * time.Hour)
+	details := inventoryDetailsForTest(t, desired, oldCompletion, oldCompletion)
+	if details["inventoryFreshness"] != "stale" ||
+		details["inventoryObservedAt"] != oldCompletion.Format(time.RFC3339) {
+		t.Fatalf("freshness did not use trusted completion time: %v", details)
+	}
+
+	details = inventoryDetailsForTest(t, desired, completedAt, completedAt)
+	if details["inventoryFreshness"] != "fresh" {
+		t.Fatalf("fresh completion marked %q", details["inventoryFreshness"])
+	}
+}
+
+func inventoryTestDesired() *desiredLake {
+	return &desiredLake{
+		instanceName: "analytics",
+		parameters: definition.Parameters{
+			Operations: definition.Operations{
+				Inventory: definition.InventorySpec{MaxAgeSeconds: 3600},
+			},
+		},
+		image:            "duckdb/duckdb:1.5.6",
+		ducklakeVersion:  "1.5.6",
+		metadataSchema:   "ducklake_analytics",
+		database:         "ducklake_analytics",
+		cluster:          "catalog",
+		dataPath:         "s3://lake/analytics/",
+		storageSecretRef: "storage",
+	}
+}
+
+func inventoryDetailsForTest(
+	t *testing.T,
+	desired *desiredLake,
+	reportedAt time.Time,
+	completedAt time.Time,
+) map[string]string {
+	t.Helper()
+	revision := inventoryRevision(desired)
+	labels := operationLabels(desired.instanceName, operationInventory, revision)
+	message, err := json.Marshal(inventoryReport{
+		Kind:       "inventory",
+		Revision:   revision,
+		ObservedAt: reportedAt.Format(time.RFC3339),
+		LastWrite:  reportedAt.Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "analytics-inventory-test",
+			Namespace: "team-a",
+			Labels:    labels,
+		},
+		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{
+			Type:               batchv1.JobComplete,
+			Status:             corev1.ConditionTrue,
+			LastTransitionTime: metav1.NewTime(completedAt),
+		}}},
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      job.Name + "-pod",
+			Namespace: job.Namespace,
+			Labels:    map[string]string{"job-name": job.Name},
+		},
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+				Message: string(message),
+			}},
+		}}},
+	}
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{batchv1.AddToScheme, corev1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := controller.NewContext(
+		t.Context(),
+		fake.NewClientBuilder().WithScheme(scheme).WithObjects(job, pod).Build(),
+		&corev1alpha1.Instance{ObjectMeta: metav1.ObjectMeta{
+			Name: desired.instanceName, Namespace: job.Namespace,
+		}},
+		"ducklake",
+	)
+	details, err := inventoryStatusDetails(ctx, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return details
 }
 
 func TestMaintenanceSafetyRequiresRecoveryAndVerifiedCapabilities(t *testing.T) {

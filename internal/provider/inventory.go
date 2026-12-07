@@ -1,10 +1,12 @@
 package provider
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,6 +28,8 @@ const (
 	operationLabelRevision        = "ducklake.openeverest.io/revision"
 	operationInventory            = "inventory"
 	operationMaintenance          = "maintenance"
+	maxOperationReportBytes       = 4 * 1024
+	inventoryClockSkewTolerance   = 5 * time.Minute
 )
 
 type inventoryReport struct {
@@ -102,7 +106,7 @@ func operationPodTemplate(
 	labels map[string]string,
 	sql string,
 ) corev1.PodTemplateSpec {
-	return corev1.PodTemplateSpec{
+	template := corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{Labels: labels},
 		Spec: corev1.PodSpec{
 			RestartPolicy: corev1.RestartPolicyNever,
@@ -112,7 +116,7 @@ func operationPodTemplate(
 				Command: []string{"/bin/sh"},
 				Args: []string{
 					"-ec",
-					`duckdb -noheader -list -bail -c "$1" > /dev/termination-log`,
+					operationRunnerScript,
 					"duckdb-report",
 					sql,
 				},
@@ -145,6 +149,40 @@ func operationPodTemplate(
 			}},
 		},
 	}
+	addStorageCABundleToPod(&template.Spec, runtimeSecretName(desired.instanceName), desired.storageCABundle)
+	return template
+}
+
+func addStorageCABundleToPod(
+	pod *corev1.PodSpec,
+	secretName string,
+	caBundle []byte,
+) {
+	if len(caBundle) == 0 {
+		return
+	}
+	container := &pod.Containers[0]
+	container.Env = append(container.Env, corev1.EnvVar{
+		Name:  "SSL_CERT_FILE",
+		Value: "/var/run/ducklake/storage/ca.pem",
+	})
+	container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
+		Name:      "storage-ca",
+		MountPath: "/var/run/ducklake/storage",
+		ReadOnly:  true,
+	})
+	pod.Volumes = append(pod.Volumes, corev1.Volume{
+		Name: "storage-ca",
+		VolumeSource: corev1.VolumeSource{
+			Secret: &corev1.SecretVolumeSource{
+				SecretName: secretName,
+				Items: []corev1.KeyToPath{{
+					Key:  "storageCABundle",
+					Path: "ca.pem",
+				}},
+			},
+		},
+	})
 }
 
 func operationLabels(instance, operation, revision string) map[string]string {
@@ -231,6 +269,20 @@ ATTACH 'ducklake:postgres:' AS lake (
   DATA_INLINING_ROW_LIMIT 0
 );`
 
+const operationRunnerScript = `set -eu
+report="$(duckdb -noheader -list -bail -c "$1")"
+report_bytes="$(printf '%s' "$report" | wc -c | tr -d ' ')"
+if [ "$report_bytes" -eq 0 ] || [ "$report_bytes" -gt 4096 ]; then
+  echo "operation report must contain 1 to 4096 bytes" >&2
+  exit 1
+fi
+line_count="$(printf '%s\n' "$report" | awk 'END { print NR }')"
+if [ "$line_count" -ne 1 ]; then
+  echo "operation report must be exactly one line" >&2
+  exit 1
+fi
+printf '%s' "$report" > /dev/termination-log`
+
 func latestInventoryObservation(
 	c *controller.Context,
 	desired *desiredLake,
@@ -308,15 +360,18 @@ func latestOperationObservation(
 }
 
 func decodeOperationReport(raw string, out any) error {
-	if err := json.Unmarshal([]byte(raw), out); err == nil {
-		return nil
+	if len(raw) > maxOperationReportBytes {
+		return fmt.Errorf("operation report is %d bytes; maximum is %d", len(raw), maxOperationReportBytes)
 	}
-	start := strings.Index(raw, "{")
-	end := strings.LastIndex(raw, "}")
-	if start >= 0 && end > start {
-		return json.Unmarshal([]byte(raw[start:end+1]), out)
+	decoder := json.NewDecoder(bytes.NewBufferString(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(out); err != nil {
+		return err
 	}
-	return fmt.Errorf("operation report is not JSON")
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return fmt.Errorf("operation report must contain one JSON value")
+	}
+	return nil
 }
 
 func inventoryStatusDetails(
@@ -347,17 +402,38 @@ func inventoryStatusDetails(
 		observeInventoryFreshness(c, false)
 		return details, nil
 	}
-	observedAt, err := time.Parse(time.RFC3339, report.ObservedAt)
-	if err != nil {
-		return nil, fmt.Errorf("parse inventory observation time %q: %w", report.ObservedAt, err)
+	if report.Kind != operationInventory {
+		details["inventoryState"] = "failed"
+		details["inventoryFreshness"] = "stale"
+		details["inventoryFailure"] = fmt.Sprintf(
+			"operation report kind %q is not %q", report.Kind, operationInventory)
+		observeInventoryFreshness(c, false)
+		return details, nil
+	}
+	expectedRevision := inventoryRevision(desired)
+	if report.Revision != "" && report.Revision != expectedRevision {
+		details["inventoryState"] = "failed"
+		details["inventoryFreshness"] = "stale"
+		details["inventoryFailure"] = fmt.Sprintf(
+			"operation report revision %q does not match %q",
+			report.Revision, expectedRevision)
+		observeInventoryFreshness(c, false)
+		return details, nil
+	}
+	if err := validateInventoryTimes(report, observation.FinishedAt); err != nil {
+		details["inventoryState"] = "failed"
+		details["inventoryFreshness"] = "stale"
+		details["inventoryFailure"] = err.Error()
+		observeInventoryFreshness(c, false)
+		return details, nil
 	}
 	details["inventoryState"] = "available"
 	details["inventoryFreshness"] = "fresh"
-	if time.Since(observedAt) > inventoryMaxAge(
+	if time.Since(observation.FinishedAt) > inventoryMaxAge(
 		desired.parameters.Operations.Inventory.MaxAgeSeconds) {
 		details["inventoryFreshness"] = "stale"
 	}
-	details["inventoryObservedAt"] = observedAt.UTC().Format(time.RFC3339)
+	details["inventoryObservedAt"] = observation.FinishedAt.UTC().Format(time.RFC3339)
 	details["inventoryTables"] = strconv.FormatInt(report.Tables, 10)
 	details["inventorySnapshots"] = strconv.FormatInt(report.Snapshots, 10)
 	details["inventoryDataFiles"] = strconv.FormatInt(report.DataFiles, 10)
@@ -367,9 +443,43 @@ func inventoryStatusDetails(
 	details["inventoryLastWrite"] = report.LastWrite
 	details["catalogReachable"] = reachableString(report.CatalogReachable)
 	details["storageReachable"] = reachableString(report.StorageReachable)
-	details["healthObservedAt"] = report.ObservedAt
+	details["healthObservedAt"] = observation.FinishedAt.UTC().Format(time.RFC3339)
 	observeInventory(c, report, details["inventoryFreshness"])
 	return details, nil
+}
+
+func validateInventoryTimes(report *inventoryReport, completedAt time.Time) error {
+	if completedAt.IsZero() {
+		return fmt.Errorf("completed inventory Job has no trusted completion timestamp")
+	}
+	observedAt, err := time.Parse(time.RFC3339, report.ObservedAt)
+	if err != nil {
+		return fmt.Errorf("parse inventory observation time %q: %w", report.ObservedAt, err)
+	}
+	latest := completedAt.Add(inventoryClockSkewTolerance)
+	if observedAt.After(latest) {
+		return fmt.Errorf(
+			"inventory observation time %s is beyond completion time %s plus %s clock skew",
+			observedAt.UTC().Format(time.RFC3339),
+			completedAt.UTC().Format(time.RFC3339),
+			inventoryClockSkewTolerance,
+		)
+	}
+	if report.LastWrite != "" {
+		lastWrite, err := time.Parse(time.RFC3339, report.LastWrite)
+		if err != nil {
+			return fmt.Errorf("parse inventory last-write time %q: %w", report.LastWrite, err)
+		}
+		if lastWrite.After(latest) {
+			return fmt.Errorf(
+				"inventory last-write time %s is beyond completion time %s plus %s clock skew",
+				lastWrite.UTC().Format(time.RFC3339),
+				completedAt.UTC().Format(time.RFC3339),
+				inventoryClockSkewTolerance,
+			)
+		}
+	}
+	return nil
 }
 
 func reachableString(reachable bool) string {

@@ -312,6 +312,11 @@ The connection Secret exposes the result as `inventory*` fields. The report is
 without creating an unbounded number of retained Jobs: the provider keeps one
 successful and one failed Job history.
 
+Freshness is computed from the Kubernetes Job completion timestamp, not the
+time reported by DuckDB. Reported observation and last-write timestamps more
+than five minutes after Job completion are rejected as clock-skew violations;
+malformed timestamps publish a failed/stale inventory state.
+
 ```yaml
 parameters:
   operations:
@@ -370,9 +375,11 @@ commands, preventing overlapping provider maintenance Jobs.
 
 The connection contract reports the requested/effective mode, safety reason,
 protected recovery/snapshot/orphan floors, candidate counts, reclaimed bytes,
-last-run time, and failures. `maintenanceReclaimedBytes` is a conservative
-before/after difference of active data/delete bytes; it intentionally does not
-claim bytes for historical metadata or externally unreachable objects.
+last-run time, and failures. Candidate scheduled/orphan counts and byte totals are materialized before any
+destructive call. `maintenanceReclaimedBytes` is the byte total of paths
+actually returned by the scheduled-file and orphan deletion operations, joined
+to their pre-action sizes. It is deliberately not inferred from mutable
+post-action catalog totals; paths are never published.
 
 Destructive mode is unsupported for direct `catalog.cluster` references,
 read-only credentials, missing/unavailable catalog PITR, and backends whose
