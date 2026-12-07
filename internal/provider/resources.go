@@ -73,6 +73,11 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 				"recovery requires storage backend version %q, got %q",
 				recovery.StorageBackendVersion, params.Storage.BackendVersion)
 		}
+		if !sameStorageAttestations(
+			recovery.StorageAttestations, params.Storage.Attestations) {
+			return nil, fmt.Errorf(
+				"recovery requires the source storage backend attestations")
+		}
 		if params.Catalog.Database != "" &&
 			params.Catalog.Database != recovery.Database {
 			return nil, fmt.Errorf(
@@ -147,7 +152,8 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 		objectPrefix = recovery.Prefix
 	}
 	backend, err := resolveStorageBackend(
-		params.Storage.Backend, params.Storage.BackendVersion, s3)
+		params.Storage.Backend, params.Storage.BackendVersion, s3,
+		params.Storage.Attestations)
 	if err != nil {
 		return nil, fmt.Errorf("validate BackupStorage %q backend: %w", params.Storage.Name, err)
 	}
@@ -411,6 +417,12 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 	}
 	if len(desired.storageCABundle) != 0 {
 		data["storageCABundle"] = desired.storageCABundle
+	}
+	if attestations := desired.parameters.Storage.Attestations; attestations != nil {
+		data["storageAttestationVersioning"] = []byte(fmt.Sprint(attestations.Versioning))
+		data["storageAttestationDeleteMarkers"] = []byte(fmt.Sprint(attestations.DeleteMarkers))
+		data["storageAttestationRecovery"] = []byte(fmt.Sprint(attestations.Recovery))
+		data["storageAttestationLifecycleRulesSafe"] = []byte(fmt.Sprint(attestations.LifecycleRulesSafe))
 	}
 
 	secret := &corev1.Secret{

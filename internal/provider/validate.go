@@ -114,6 +114,11 @@ func (p *Provider) Validate(in controller.ValidationInput) controller.Validation
 					immutablePath.Child("storage", "backendVersion"),
 					"storage backend version is immutable"))
 			}
+			if !sameStorageAttestations(old.Storage.Attestations, params.Storage.Attestations) {
+				errs = append(errs, field.Forbidden(
+					immutablePath.Child("storage", "attestations"),
+					"storage backend attestations are immutable"))
+			}
 			if old.Storage.CredentialClass != params.Storage.CredentialClass {
 				errs = append(errs, field.Forbidden(
 					immutablePath.Child("storage", "credentialClass"),
@@ -153,6 +158,15 @@ func errsAppend(errs *field.ErrorList) func(*field.Error) {
 
 func sameCatalog(a, b definition.CatalogReference) bool {
 	return a == b
+}
+
+func sameStorageAttestations(
+	a, b *definition.StorageBackendAttestations,
+) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // ValidateReferences proves the catalog and S3 storage can be resolved before

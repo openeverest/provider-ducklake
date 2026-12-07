@@ -2,9 +2,9 @@ package provider
 
 import (
 	"fmt"
-	"time"
 
 	s3class "github.com/openeverest/openeverest/v2/backupstorageclasses/s3"
+	"github.com/openeverest/provider-ducklake/definition"
 )
 
 type capability string
@@ -117,8 +117,7 @@ var storageSupportMatrix = map[string]storageCapabilities{
 }
 
 const (
-	minIOMinimumVersion = "RELEASE.2025-04-22T22-12-26Z"
-	minIOReleaseLayout  = "RELEASE.2006-01-02T15-04-05Z"
+	minIOCertifiedRelease = "RELEASE.2025-04-22T22-12-26Z"
 )
 
 var certifiedMinIOCapabilities = storageCapabilities{
@@ -127,16 +126,17 @@ var certifiedMinIOCapabilities = storageCapabilities{
 	TLSPathStyle:      capabilityVerified,
 	PrefixIsolation:   capabilityVerified,
 	ConcurrentIO:      capabilityVerified,
-	Versioning:        capabilityVerified,
-	DeleteMarkers:     capabilityVerified,
 	ScopedCredentials: capabilityVerified,
-	LifecycleRules:    capabilityVerified,
-	Recovery:          capabilityVerified,
+	Versioning:        capabilityUnknown,
+	DeleteMarkers:     capabilityUnknown,
+	LifecycleRules:    capabilityUnknown,
+	Recovery:          capabilityUnknown,
 }
 
 func resolveStorageBackend(
 	explicit, version string,
 	parameters s3class.Parameters,
+	attestations *definition.StorageBackendAttestations,
 ) (storageCapabilities, error) {
 	implementation := string(parameters.EffectiveImplementation())
 	backend := implementation
@@ -160,18 +160,27 @@ func resolveStorageBackend(
 			fmt.Errorf("backendVersion is only valid for backend %q", backendMinIO)
 	}
 	if backend == backendMinIO && version != "" {
-		release, err := time.Parse(minIOReleaseLayout, version)
-		if err != nil {
-			return storageCapabilities{}, fmt.Errorf(
-				"invalid MinIO backendVersion %q: expected RELEASE.YYYY-MM-DDTHH-MM-SSZ",
-				version)
+		if version == minIOCertifiedRelease {
+			capabilities = certifiedMinIOCapabilities
 		}
-		minimum, err := time.Parse(minIOReleaseLayout, minIOMinimumVersion)
-		if err != nil {
-			panic(err)
+	}
+	if attestations != nil {
+		if backend != backendMinIO || version != minIOCertifiedRelease {
+			return storageCapabilities{},
+				fmt.Errorf("backend attestations require certified MinIO release %q",
+					minIOCertifiedRelease)
 		}
-		if !release.Before(minimum) {
-			return certifiedMinIOCapabilities, nil
+		if attestations.Versioning {
+			capabilities.Versioning = capabilityVerified
+		}
+		if attestations.DeleteMarkers {
+			capabilities.DeleteMarkers = capabilityVerified
+		}
+		if attestations.Recovery {
+			capabilities.Recovery = capabilityVerified
+		}
+		if attestations.LifecycleRulesSafe {
+			capabilities.LifecycleRules = capabilityVerified
 		}
 	}
 	return capabilities, nil

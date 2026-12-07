@@ -73,6 +73,12 @@ func TestValidate(t *testing.T) {
 			want:   1,
 		},
 		{
+			name:   "immutable storage attestations",
+			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","backend":"minio","backendVersion":"RELEASE.2025-04-22T22-12-26Z","attestations":{"recovery":true}}}`,
+			old:    `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","backend":"minio","backendVersion":"RELEASE.2025-04-22T22-12-26Z"}}`,
+			want:   1,
+		},
+		{
 			name:   "unknown credential class",
 			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialClass":"owner"}}`,
 			want:   1,
@@ -266,9 +272,9 @@ func TestResolveStorageBackend(t *testing.T) {
 	}{
 		{name: "derive aws", impl: s3class.ImplementationAWS, want: backendAWS},
 		{name: "derive minio without version", impl: s3class.ImplementationMinIO, want: backendMinIO},
-		{name: "derive certified minio", impl: s3class.ImplementationMinIO, version: minIOMinimumVersion, want: backendMinIO},
-		{name: "invalid minio version", impl: s3class.ImplementationMinIO, version: "latest", wantErr: true},
-		{name: "version on aws", impl: s3class.ImplementationAWS, version: minIOMinimumVersion, wantErr: true},
+		{name: "derive certified minio", impl: s3class.ImplementationMinIO, version: minIOCertifiedRelease, want: backendMinIO},
+		{name: "future minio release remains unknown", impl: s3class.ImplementationMinIO, version: "RELEASE.2099-01-01T00-00-00Z", want: backendMinIO},
+		{name: "version on aws", impl: s3class.ImplementationAWS, version: minIOCertifiedRelease, wantErr: true},
 		{name: "identify seaweedfs generic endpoint", explicit: backendSeaweedFS, impl: s3class.ImplementationOther, want: backendSeaweedFS},
 		{name: "conflicting implementation", explicit: backendMinIO, impl: s3class.ImplementationAWS, wantErr: true},
 		{name: "unknown override", explicit: "custom", impl: s3class.ImplementationOther, wantErr: true},
@@ -277,7 +283,7 @@ func TestResolveStorageBackend(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got, err := resolveStorageBackend(
-				tt.explicit, tt.version, s3class.Parameters{Implementation: tt.impl})
+				tt.explicit, tt.version, s3class.Parameters{Implementation: tt.impl}, nil)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("expected backend resolution to fail")
@@ -366,8 +372,8 @@ func TestResolveStorageCredentialClassAcceptsCertifiedMinIO(t *testing.T) {
 	t.Parallel()
 
 	backend, err := resolveStorageBackend(
-		"", minIOMinimumVersion,
-		s3class.Parameters{Implementation: s3class.ImplementationMinIO},
+		"", minIOCertifiedRelease,
+		s3class.Parameters{Implementation: s3class.ImplementationMinIO}, nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -388,6 +394,10 @@ func TestMinIOStorageCapabilitiesAreExplicitlyCertified(t *testing.T) {
 	minio, err := resolveStorageBackend(
 		"", "RELEASE.2025-04-22T22-12-26Z",
 		s3class.Parameters{Implementation: s3class.ImplementationMinIO},
+		&definition.StorageBackendAttestations{
+			Versioning: true, DeleteMarkers: true, Recovery: true,
+			LifecycleRulesSafe: true,
+		},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -415,7 +425,7 @@ func TestMinIOStorageCapabilitiesAreExplicitlyCertified(t *testing.T) {
 
 	undeclared, err := resolveStorageBackend(
 		"", "",
-		s3class.Parameters{Implementation: s3class.ImplementationMinIO},
+		s3class.Parameters{Implementation: s3class.ImplementationMinIO}, nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -426,13 +436,45 @@ func TestMinIOStorageCapabilitiesAreExplicitlyCertified(t *testing.T) {
 	}
 	older, err := resolveStorageBackend(
 		"", "RELEASE.2025-04-08T15-41-24Z",
-		s3class.Parameters{Implementation: s3class.ImplementationMinIO},
+		s3class.Parameters{Implementation: s3class.ImplementationMinIO}, nil,
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if older.BasicOperations != capabilityUnknown {
-		t.Fatal("MinIO releases below the certified floor must remain unknown")
+		t.Fatal("an untested MinIO release must remain unknown")
+	}
+	future, err := resolveStorageBackend(
+		"", "RELEASE.2099-01-01T00-00-00Z",
+		s3class.Parameters{Implementation: s3class.ImplementationMinIO}, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if future.BasicOperations != capabilityUnknown {
+		t.Fatal("a future MinIO release must not inherit certification")
+	}
+	baseCapabilities, err := resolveStorageBackend(
+		"", minIOCertifiedRelease,
+		s3class.Parameters{Implementation: s3class.ImplementationMinIO}, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]capability{
+		"versioning": baseCapabilities.Versioning, "delete markers": baseCapabilities.DeleteMarkers,
+		"lifecycle rules": baseCapabilities.LifecycleRules, "recovery": baseCapabilities.Recovery,
+	} {
+		if got != capabilityUnknown {
+			t.Errorf("%s = %q without operator attestation, want unknown", name, got)
+		}
+	}
+	if _, err := resolveStorageBackend(
+		"", "RELEASE.2099-01-01T00-00-00Z",
+		s3class.Parameters{Implementation: s3class.ImplementationMinIO},
+		&definition.StorageBackendAttestations{Recovery: true},
+	); err == nil {
+		t.Fatal("future release accepted operator attestation")
 	}
 }
 

@@ -85,12 +85,12 @@ spec:
         - wait:
             apiVersion: batch/v1
             kind: Job
-            name: minio-concurrent-write
+            name: minio-concurrent-io
             for: {condition: {name: Complete}}
         - wait:
             apiVersion: batch/v1
             kind: Job
-            name: minio-concurrent-read
+            name: minio-concurrent-validate
             for: {condition: {name: Complete}}
     - name: verify-scoped-credentials
       try:
@@ -142,3 +142,45 @@ spec:
             kind: Job
             name: minio-lifecycle-safety
             for: {condition: {name: Complete}}
+    - name: capture-successful-evidence
+      try:
+        - script:
+            content: |
+              set -eu
+              evidence="$PROVIDER_ROOT_PATH/.conformance-evidence/minio"
+              mkdir -p "$evidence"
+              run_id="${GITHUB_RUN_ID:-local}"
+              run_attempt="${GITHUB_RUN_ATTEMPT:-0}"
+              run_dir="$evidence/${run_id}-${run_attempt}-${NAMESPACE}"
+              mkdir -p "$run_dir/logs"
+              {
+                echo "schema=openeverest-ducklake-minio-evidence/v1"
+                echo "git_commit=$(git -C "$PROVIDER_ROOT_PATH" rev-parse HEAD)"
+                echo "git_ref=${GITHUB_REF:-$(git -C "$PROVIDER_ROOT_PATH" branch --show-current)}"
+                echo "github_run_id=$run_id"
+                echo "github_run_attempt=$run_attempt"
+                echo "namespace=$NAMESPACE"
+                echo "minio_release=$MINIO_SERVER_VERSION"
+                echo "minio_image=minio/minio:${MINIO_SERVER_VERSION}-cpuv1"
+                echo "minio_client_release=$MINIO_CLIENT_VERSION"
+                echo "duckdb_version=$DUCKDB_VERSION"
+                echo "result=success"
+                echo "captured_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              } > "$run_dir/metadata.env"
+              kubectl -n "$NAMESPACE" get deployment minio \
+                -o jsonpath='{range .spec.template.spec.containers[?(@.name=="minio")]}{.image}{"\n"}{end}' \
+                > "$run_dir/minio-image.txt"
+              kubectl -n "$NAMESPACE" get pods -l app=minio \
+                -o custom-columns=NAME:.metadata.name,IMAGE:.spec.containers[0].image,IMAGE_ID:.status.containerStatuses[0].imageID \
+                --no-headers > "$run_dir/minio-pods.txt"
+              kubectl -n "$NAMESPACE" get jobs -o wide > "$run_dir/jobs.txt"
+              kubectl -n "$NAMESPACE" get pods \
+                -o custom-columns=POD:.metadata.name,IMAGES:.spec.containers[*].image,IMAGE_IDS:.status.containerStatuses[*].imageID \
+                --no-headers > "$run_dir/pods-and-image-ids.txt"
+              for job in $(kubectl -n "$NAMESPACE" get jobs -o jsonpath='{.items[*].metadata.name}'); do
+                for pod in $(kubectl -n "$NAMESPACE" get pods \
+                  -l "job-name=$job" -o jsonpath='{.items[*].metadata.name}'); do
+                  kubectl -n "$NAMESPACE" logs "$pod" --all-containers \
+                    > "$run_dir/logs/$job-$pod.log" 2>&1 || true
+                done
+              done

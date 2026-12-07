@@ -42,9 +42,9 @@ compute and allows one or many query/ETL plugins to attach independently.
 - OpenEverest core.
 - CloudNativePG 1.30+ with `Database` and `DatabaseRole` CRDs.
 - An S3-compatible `BackupStorage` using AccessKey authentication.
-- For MinIO certification, MinIO server
-  `RELEASE.2025-04-22T22-12-26Z` or newer. The conformance image currently
-  uses the `-cpuv1` variant of that release.
+- For MinIO certification, the exact pinned MinIO server release
+  `RELEASE.2025-04-22T22-12-26Z`. The conformance image uses the `-cpuv1`
+  variant. Other releases are not certified implicitly.
 - A PostgreSQL catalog OpenEverest `Instance` with backup enabled when using
   provider-managed recovery. Direct CNPG `catalog.cluster` references support
   normal use but cannot publish or coordinate catalog backups.
@@ -107,8 +107,8 @@ unknown or unverified backends fail reconciliation rather than claiming that
 their policy is isolated. The provider does not silently infer that a referenced
 policy is correct: credential issuance and policy audit remain the responsibility
 of the storage control plane. Currently SeaweedFS is the verified backend for
-externally provisioned scoped credentials. MinIO is also verified at the
-certified minimum release.
+externally provisioned scoped credentials. MinIO is also verified only at the
+exact pinned release.
 
 The following `BackupStorage` shape is compatible with the MinIO conformance
 contract:
@@ -138,20 +138,33 @@ spec:
 ```
 
 In the DuckLake `Instance`, opt into this certification only for a MinIO
-endpoint that is known to run the floor or a newer release:
+endpoint that is known to run the exact pinned release:
 
 ```yaml
 parameters:
   storage:
     name: minio-s3
     backendVersion: RELEASE.2025-04-22T22-12-26Z
+    attestations:
+      versioning: true
+      deleteMarkers: true
+      recovery: true
+      lifecycleRulesSafe: true
 ```
 
 Without `backendVersion`, MinIO remains `unknown` and scoped credential
-classes or certified recovery cannot be selected. A malformed version is
-rejected; an older, syntactically valid release remains unverified. The
-provider cannot remotely identify a server release, so this declaration must
-come from the storage control plane that created the endpoint.
+classes cannot be selected. A different release, including a newer release,
+also remains unknown until its exact version is added to a separately tested
+allowlist. The provider cannot remotely identify a server release, so this
+declaration must come from the storage control plane that created the endpoint.
+
+`attestations` are persisted, immutable operator statements. Versioning,
+delete-marker, recovery, and lifecycle-rule-safety capabilities remain
+`unknown` unless the corresponding statement is present and `true`. These are
+not independently audited by the provider; the production storage operator must
+derive them from reviewed bucket configuration and retention policy. Omitting
+them keeps the endpoint usable for unscoped data operations but does not claim
+these guarantees.
 
 `spec.tls.insecureSkipVerify` is intentionally unsupported. Custom CA
 certificates are copied into the provider connection Secret as
@@ -213,14 +226,14 @@ probe exists in this repository.
 | Backend | Basic lifecycle | TLS / path style | Prefix isolation | Concurrent I/O | Versioning / delete markers | Scoped credentials | Lifecycle-rule safety | Recovery |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | AWS S3 | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
-| **MinIO >= RELEASE.2025-04-22T22-12-26Z** | verified | verified with custom CA | verified | verified | verified | verified for externally provisioned Secrets | verified: provider does not manage rules | verified for retained objects |
+| **MinIO == RELEASE.2025-04-22T22-12-26Z** | verified | verified with custom CA | verified | verified | verified only with operator attestation | verified for externally provisioned Secrets | verified only with operator attestation that rules are safe | verified for retained objects only with operator attestation |
 | Ceph | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
 | GCS S3 interoperability | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
 | SeaweedFS | verified | unknown | verified | verified | unknown | verified for externally provisioned Secrets | unknown | verified for retained objects |
 | Generic `other` | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
 
 Only capability-marked operations are promised. The MinIO suite verifies
-DuckDB 1.5.6 against MinIO  `RELEASE.2025-04-22T22-12-26Z` over HTTPS with
+DuckDB 1.5.6 against the exact MinIO `RELEASE.2025-04-22T22-12-26Z` over HTTPS with
 path-style URLs, including two isolated prefixes, parallel readers and
 writers, scoped read/write/read-only policies, overwrite versions, delete
 markers, marker removal, a restored catalog reading retained Parquet data,
@@ -234,7 +247,8 @@ policy generation for AWS, an identity provider, or another MinIO control
 plane must remain in that system's reviewed infrastructure code.
 
 Lifecycle certification means only that the provider neither reads nor
-manages lifecycle rules and the tested bucket remains rule-free. External
+manages lifecycle rules, and a trusted operator has attested that bucket rules
+cannot invalidate recovery. External
 expiration, transition, abort, noncurrent-version, legal-hold, object-lock,
 replication, and encryption policies are not certified; rules must not expire
 or transition any object referenced by the oldest recoverable catalog.
@@ -252,9 +266,11 @@ The provider never expires DuckLake snapshots or deletes object files. For a
 backend with verified recovery support, the connection Secret reports
 `recoveryState=configured` with the oldest and latest catalog restore times,
 the selected catalog backup storage, and
-`recoveryObjectRetention=provider-retain-all`. SeaweedFS and the certified
-MinIO minimum are verified retained-object backends, proven by restoring a
-catalog database and reading the DuckLake table through the restored metadata.
+`recoveryObjectRetention=provider-retain-all`. SeaweedFS is verified through its
+existing tests. The exact pinned MinIO release is a verified retained-object
+backend only when the storage operator persists a recovery attestation; the
+conformance suite demonstrates the restore but does not remotely audit arbitrary
+production buckets.
 
 `configured` means the provider's retention policy and the catalog's reported
 window are compatible. It is not a continuous integrity probe: missing or
@@ -304,12 +320,13 @@ valid in an external system.
 
 ## Explicit non-certification
 
-This increment certifies one local, single-node MinIO implementation and
-version floor. The following remain unknown and are not promised: AWS S3,
+This increment certifies one local, single-node, exactly pinned MinIO release.
+The following remain unknown and are not promised: AWS S3,
 Ceph, GCS S3 interoperability, generic `other` endpoints, MinIO clusters using
 distributed/erasure deployment, MinIO over virtual-host-style URLs, STS or
 workload identity, customer-managed KMS, object lock, replication, external
-tenant provisioning, and backend versions older than the certified minimum.
+tenant provisioning, and every other MinIO release until separately tested and
+allowlisted.
 
 ## Connection contract
 

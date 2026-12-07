@@ -58,11 +58,16 @@ type StorageReference struct {
 	// +optional
 	Backend string `json:"backend,omitempty"`
 
-	// BackendVersion declares the S3 server release when certification is
-	// version-gated. MinIO capabilities remain unknown unless this is at least
-	// the provider's documented certified minimum.
+	// BackendVersion declares the exact S3 server release certified by this
+	// provider. Arbitrary future MinIO releases are not certified implicitly.
 	// +optional
 	BackendVersion string `json:"backendVersion,omitempty"`
+
+	// Attestations records operator-owned facts about the configured bucket.
+	// The provider persists and publishes these statements but cannot audit the
+	// underlying control plane that supplied them.
+	// +optional
+	Attestations *StorageBackendAttestations `json:"attestations,omitempty"`
 
 	// CredentialClass requests the least-privileged storage credential the
 	// provider should publish. Bootstrap is the default and uses the referenced
@@ -77,4 +82,26 @@ type StorageReference struct {
 	// BackupStorage credential.
 	// +optional
 	CredentialSecretRef string `json:"credentialSecretRef,omitempty"`
+}
+
+// StorageBackendAttestations records independently verified backend settings.
+type StorageBackendAttestations struct {
+	// Versioning attests that object versioning is enabled for the bucket.
+	// +optional
+	Versioning bool `json:"versioning,omitempty"`
+
+	// DeleteMarkers attests that normal deletes produce S3 delete markers and
+	// that removing the marker exposes the latest retained version.
+	// +optional
+	DeleteMarkers bool `json:"deleteMarkers,omitempty"`
+
+	// Recovery attests that every object referenced by the catalog recovery
+	// window is retained under the provider's unchanged prefix policy.
+	// +optional
+	Recovery bool `json:"recovery,omitempty"`
+
+	// LifecycleRulesSafe attests that external lifecycle, transition, and
+	// expiration rules cannot remove or hide retained recovery objects.
+	// +optional
+	LifecycleRulesSafe bool `json:"lifecycleRulesSafe,omitempty"`
 }

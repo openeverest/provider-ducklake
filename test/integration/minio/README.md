@@ -1,7 +1,7 @@
 # MinIO backend certification
 
 This suite is the executable certification record for MinIO server
-`RELEASE.2025-04-22T22-12-26Z` and newer, using its `-cpuv1` container variant
+the exact release `RELEASE.2025-04-22T22-12-26Z`, using its `-cpuv1` container variant
 and MinIO Client `RELEASE.2025-02-08T19-14-21Z`. It is intentionally narrower
 than "all S3-compatible storage."
 
@@ -39,12 +39,19 @@ A successful run proves:
   `forcePathStyle: true`, and a custom CA reaches `Accepted`.
 
 The DuckLake fixture or production Instance must declare
-`storage.backendVersion: RELEASE.2025-04-22T22-12-26Z` (or the newer
-release actually deployed). Omitting the field intentionally leaves MinIO
-capabilities unknown and does not certify the endpoint.
+`storage.backendVersion: RELEASE.2025-04-22T22-12-26Z`. A different release
+remains unconfigured until separately tested and allowlisted.
 
-The final evidence should retain the Chainsaw XML/JUnit report plus the
-completed Job names and their logs. The expected denied-access Jobs complete
+The fixture also supplies immutable `storage.attestations` for versioning,
+delete markers, retained recovery, and lifecycle-rule safety. Production
+operators must persist these fields only after their bucket control plane
+verifies the corresponding settings. Without an attestation, that capability
+is published as `unknown`.
+
+CI always uploads the Chainsaw XML report. Successful MinIO runs additionally
+capture completed-job logs, pod image IDs, tags, Git SHA/ref, GitHub run and
+attempt, exact MinIO/MinIO-client/DuckDB versions, namespace, and UTC capture
+time in `.conformance-evidence/minio`. The expected denied-access Jobs complete
 with `Failed`; that is the positive security assertion.
 
 ## Safety boundary

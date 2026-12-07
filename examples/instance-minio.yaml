@@ -14,6 +14,11 @@ spec:
     storage:
       name: minio-s3
       backendVersion: RELEASE.2025-04-22T22-12-26Z
+      attestations:
+        versioning: true
+        deleteMarkers: true
+        recovery: true
+        lifecycleRulesSafe: true
       credentialClass: read-write
       credentialSecretRef: minio-analytics-read-write
     prefix: analytics

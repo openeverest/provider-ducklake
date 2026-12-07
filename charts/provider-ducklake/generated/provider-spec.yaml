@@ -58,6 +58,31 @@ spec:
         storage:
           description: Storage identifies the BackupStorage that stores DuckLake Parquet files.
           properties:
+            attestations:
+              description: |-
+                Attestations records operator-owned facts about the configured bucket.
+                The provider persists and publishes these statements but cannot audit the
+                underlying control plane that supplied them.
+              properties:
+                deleteMarkers:
+                  description: |-
+                    DeleteMarkers attests that normal deletes produce S3 delete markers and
+                    that removing the marker exposes the latest retained version.
+                  type: boolean
+                lifecycleRulesSafe:
+                  description: |-
+                    LifecycleRulesSafe attests that external lifecycle, transition, and
+                    expiration rules cannot remove or hide retained recovery objects.
+                  type: boolean
+                recovery:
+                  description: |-
+                    Recovery attests that every object referenced by the catalog recovery
+                    window is retained under the provider's unchanged prefix policy.
+                  type: boolean
+                versioning:
+                  description: Versioning attests that object versioning is enabled for the bucket.
+                  type: boolean
+              type: object
             backend:
               description: |-
                 Backend identifies the concrete S3-compatible implementation when the
@@ -66,9 +91,8 @@ spec:
               type: string
             backendVersion:
               description: |-
-                BackendVersion declares the S3 server release when certification is
-                version-gated. MinIO capabilities remain unknown unless this is at least
-                the provider's documented certified minimum.
+                BackendVersion declares the exact S3 server release certified by this
+                provider. Arbitrary future MinIO releases are not certified implicitly.
               type: string
             credentialClass:
               description: |-

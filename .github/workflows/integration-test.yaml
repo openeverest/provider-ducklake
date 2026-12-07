@@ -101,10 +101,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Upload chainsaw report on failure
-        if: failure()
+      - name: Upload Chainsaw evidence
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: chainsaw-${{ inputs.suite }}-${{ github.run_id }}
-          path: /tmp/chainsaw-report*.xml
-          retention-days: 7
+          name: chainsaw-${{ inputs.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .conformance-evidence
+          if-no-files-found: ${{ inputs.suite == 'minio' && 'error' || 'warn' }}
+          retention-days: 30

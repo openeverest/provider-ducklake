@@ -1,11 +1,11 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: minio-concurrent-write
+  name: minio-concurrent-io
 spec:
-  parallelism: 2
+  parallelism: 4
   completions: 4
-  backoffLimit: 2
+  backoffLimit: 1
   template:
     spec:
       restartPolicy: Never
@@ -15,19 +15,40 @@ spec:
           command: [sh, -ec]
           args:
             - |
-              name="${HOSTNAME##*-}"
-              duckdb -bail -c "
-                INSTALL httpfs;
-                LOAD httpfs;
-                CREATE SECRET storage_secret (
-                  TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'),
-                  SECRET getenv('S3_SECRET_ACCESS_KEY'), REGION 'us-east-1',
-                  ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL true
-                );
-                COPY (SELECT '$name'::VARCHAR AS writer, range AS value FROM range(5000))
-                  TO 's3://backups/provider-conformance/lake-a/concurrent-${name}.parquet'
-                  (FORMAT PARQUET);
-              "
+              while [ ! -e /work/reader-ready ]; do sleep 0.05; done
+              cat > /work/write.sql <<'SQL'
+              INSTALL httpfs;
+              LOAD httpfs;
+              CREATE SECRET storage_secret (
+                TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'),
+                SECRET getenv('S3_SECRET_ACCESS_KEY'), REGION 'us-east-1',
+                ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL true
+              );
+              COPY (SELECT '$HOSTNAME'::VARCHAR AS writer, range AS value FROM range(100))
+                TO 's3://backups/provider-conformance/lake-a/concurrent-$HOSTNAME-1.parquet'
+                (FORMAT PARQUET);
+              SQL
+              sed -i "s/\$HOSTNAME/$HOSTNAME/g" /work/write.sql
+              duckdb -bail -c "$(cat /work/write.sql)"
+              while [ ! -e /work/reader-observed ]; do sleep 0.05; done
+              cat > /work/write-rest.sql <<'SQL'
+              INSTALL httpfs;
+              LOAD httpfs;
+              CREATE SECRET storage_secret (
+                TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'),
+                SECRET getenv('S3_SECRET_ACCESS_KEY'), REGION 'us-east-1',
+                ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL true
+              );
+              SQL
+              for n in $(seq 2 20); do
+                cat >> /work/write-rest.sql <<SQL
+              COPY (SELECT '$HOSTNAME'::VARCHAR AS writer, range AS value FROM range(100))
+                TO 's3://backups/provider-conformance/lake-a/concurrent-$HOSTNAME-$n.parquet'
+                (FORMAT PARQUET);
+              SQL
+              done
+              duckdb -bail -c "$(cat /work/write-rest.sql)"
+              touch /work/writer-done
           env:
             - name: SSL_CERT_FILE
               value: /cert/ca.pem
@@ -45,6 +66,66 @@ spec:
             - name: ca
               mountPath: /cert
               readOnly: true
+            - name: work
+              mountPath: /work
+        - name: reader
+          image: duckdb/duckdb:1.5.6
+          command: [sh, -ec]
+          args:
+            - |
+              touch /work/reader-ready
+              while ! duckdb -bail -c "
+                INSTALL httpfs;
+                LOAD httpfs;
+                CREATE SECRET storage_secret (
+                  TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'),
+                  SECRET getenv('S3_SECRET_ACCESS_KEY'), REGION 'us-east-1',
+                  ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL true
+                );
+                SELECT CASE WHEN count(*) >= 100
+                  THEN 1 ELSE error('no newly written objects observed') END
+                FROM read_parquet(
+                  's3://backups/provider-conformance/lake-a/concurrent-${HOSTNAME}-*.parquet'
+                );
+              " >/dev/null 2>&1; do
+                test ! -e /work/writer-done
+                sleep 0.05
+              done
+              touch /work/reader-observed
+              while [ ! -e /work/writer-done ]; do
+                duckdb -bail -c "
+                  INSTALL httpfs;
+                  LOAD httpfs;
+                  CREATE SECRET storage_secret (
+                    TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'),
+                    SECRET getenv('S3_SECRET_ACCESS_KEY'), REGION 'us-east-1',
+                    ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL true
+                  );
+                  SELECT count(*)
+                  FROM read_parquet(
+                    's3://backups/provider-conformance/lake-a/concurrent-${HOSTNAME}-*.parquet'
+                  );
+                " >/dev/null
+              done
+          env:
+            - name: SSL_CERT_FILE
+              value: /cert/ca.pem
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: minio-lake-a-readonly
+                  key: AWS_ACCESS_KEY_ID
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: minio-lake-a-readonly
+                  key: AWS_SECRET_ACCESS_KEY
+          volumeMounts:
+            - name: ca
+              mountPath: /cert
+              readOnly: true
+            - name: work
+              mountPath: /work
       volumes:
         - name: ca
           secret:
@@ -52,20 +133,20 @@ spec:
             items:
               - key: tls.crt
                 path: ca.pem
+        - name: work
+          emptyDir: {}
 ---
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: minio-concurrent-read
+  name: minio-concurrent-validate
 spec:
-  parallelism: 4
-  completions: 12
-  backoffLimit: 2
+  backoffLimit: 1
   template:
     spec:
       restartPolicy: Never
       containers:
-        - name: reader
+        - name: validator
           image: duckdb/duckdb:1.5.6
           command: [duckdb, -bail, -c]
           args:
@@ -77,11 +158,26 @@ spec:
                 SECRET getenv('S3_SECRET_ACCESS_KEY'), REGION 'us-east-1',
                 ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL true
               );
-              SELECT CASE
-                WHEN min(lake_value) = 17 AND max(lake_value) = 17 THEN 1
-                ELSE error('concurrent TLS read failed')
-              END
-              FROM read_parquet('s3://backups/provider-conformance/lake-a/data.parquet');
+              WITH produced AS (
+                SELECT filename, writer, value
+                FROM read_parquet(
+                  's3://backups/provider-conformance/lake-a/concurrent-*.parquet',
+                  filename = true
+                )
+              ), per_object AS (
+                SELECT filename, count(*) AS rows, min(value) AS min_value,
+                  max(value) AS max_value, count(DISTINCT writer) AS writers
+                FROM produced GROUP BY filename
+              )
+              SELECT CASE WHEN
+                count(*) = 80
+                AND min(rows) = 100 AND max(rows) = 100
+                AND min(min_value) = 0 AND max(max_value) = 99
+                AND min(writers) = 1 AND max(writers) = 1
+                AND sum(rows) = 8000
+                AND (SELECT count(DISTINCT writer) FROM produced) = 4
+                THEN 1 ELSE error('concurrent output set is incomplete or corrupt') END
+              FROM per_object;
           env:
             - name: SSL_CERT_FILE
               value: /cert/ca.pem

@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/openeverest/provider-ducklake/definition"
 )
 
 func TestEnsureDelegatedBackup(t *testing.T) {
@@ -191,6 +192,10 @@ func TestSyncRestoreCreatesRecoveredCatalogInstance(t *testing.T) {
 	}
 	manifest := recoveryManifestFixture()
 	manifest.CatalogBackup = sourceBackup.Status.OperatorBackupRef.Name
+	manifest.StorageAttestations = &definition.StorageBackendAttestations{
+		Versioning: true, DeleteMarkers: true,
+		Recovery: true, LifecycleRulesSafe: true,
+	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -260,6 +265,10 @@ func TestSyncRestoreCreatesRecoveredCatalogInstance(t *testing.T) {
 		t.Fatalf(
 			"persisted catalog = %q, want %q",
 			persisted.CatalogInstance, recovered.Name)
+	}
+	if persisted.StorageAttestations == nil ||
+		*persisted.StorageAttestations != *manifest.StorageAttestations {
+		t.Fatalf("persisted storage attestations = %+v", persisted.StorageAttestations)
 	}
 	_, catalogSource, err := resolveRecoverySource(ctx, restore)
 	if err != nil {
@@ -502,7 +511,7 @@ func TestResolveDesiredLoadsCertifiedMinIOTLS(t *testing.T) {
 	t.Parallel()
 
 	instance := instanceWithParameters(
-		`{"catalog":{"cluster":"catalog"},"storage":{"name":"minio","backendVersion":"RELEASE.2025-04-22T22-12-26Z"}}`)
+		`{"catalog":{"cluster":"catalog"},"storage":{"name":"minio","backendVersion":"RELEASE.2025-04-22T22-12-26Z","attestations":{"versioning":true,"deleteMarkers":true,"recovery":true,"lifecycleRulesSafe":true}}}`)
 	instance.Name = "analytics"
 	instance.Namespace = "team-a"
 	instance.Spec.Components = map[string]corev1alpha1.ComponentSpec{
@@ -556,7 +565,10 @@ func TestResolveDesiredLoadsCertifiedMinIOTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	if desired.storageBackend.BasicOperations != capabilityVerified ||
-		desired.storageBackend.Recovery != capabilityVerified {
+		desired.storageBackend.Recovery != capabilityVerified ||
+		desired.storageBackend.Versioning != capabilityVerified ||
+		desired.storageBackend.DeleteMarkers != capabilityVerified ||
+		desired.storageBackend.LifecycleRules != capabilityVerified {
 		t.Fatalf("MinIO capabilities = %+v", desired.storageBackend)
 	}
 	if desired.storageTLSMode != "custom-ca" ||
