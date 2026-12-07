@@ -51,7 +51,7 @@ data:
         },
         {
           "Effect": "Allow",
-          "Action": ["s3:ListBucket","s3:ListBucketMultipartUploads","s3:ListBucketVersions"],
+          "Action": ["s3:ListBucket","s3:ListBucketVersions"],
           "Resource": ["arn:aws:s3:::backups"],
           "Condition": {
             "StringLike": {
@@ -108,7 +108,7 @@ data:
         },
         {
           "Effect": "Allow",
-          "Action": ["s3:ListBucket","s3:ListBucketMultipartUploads"],
+          "Action": ["s3:ListBucket"],
           "Resource": ["arn:aws:s3:::backups"],
           "Condition": {
             "StringLike": {
