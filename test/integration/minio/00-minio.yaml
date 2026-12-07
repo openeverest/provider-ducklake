@@ -62,12 +62,12 @@ data:
                 "provider-conformance/recovery/*"
               ]
             }
-          },
-          {
-            "Effect": "Allow",
-            "Action": ["s3:GetBucketLocation"],
-            "Resource": ["arn:aws:s3:::backups"]
           }
+        },
+        {
+          "Effect": "Allow",
+          "Action": ["s3:GetBucketLocation"],
+          "Resource": ["arn:aws:s3:::backups"]
         }
       ]
     }
@@ -88,12 +88,12 @@ data:
             "StringLike": {
               "s3:prefix": ["provider-conformance/lake-a","provider-conformance/lake-a/*"]
             }
-          },
-          {
-            "Effect": "Allow",
-            "Action": ["s3:GetBucketLocation"],
-            "Resource": ["arn:aws:s3:::backups"]
           }
+        },
+        {
+          "Effect": "Allow",
+          "Action": ["s3:GetBucketLocation"],
+          "Resource": ["arn:aws:s3:::backups"]
         }
       ]
     }
@@ -114,12 +114,12 @@ data:
             "StringLike": {
               "s3:prefix": ["provider-conformance/lake-b","provider-conformance/lake-b/*"]
             }
-          },
-          {
-            "Effect": "Allow",
-            "Action": ["s3:GetBucketLocation"],
-            "Resource": ["arn:aws:s3:::backups"]
           }
+        },
+        {
+          "Effect": "Allow",
+          "Action": ["s3:GetBucketLocation"],
+          "Resource": ["arn:aws:s3:::backups"]
         }
       ]
     }
