@@ -102,8 +102,191 @@ spec:
   uiSchema:
     default:
       sections:
+        advanced:
+          components:
+            metadataSchema:
+              fieldParams:
+                helperText: Leave empty to generate the DuckLake metadata schema name from the lakehouse Instance.
+                label: Metadata schema
+                modes:
+                  edit:
+                    disabled: true
+              path: spec.parameters.metadataSchema
+              uiType: text
+              validation:
+                regex:
+                  message: Use a lowercase PostgreSQL identifier of at most 63 characters
+                  pattern: ^[a-z_][a-z0-9_]{0,62}$
+            prefix:
+              fieldParams:
+                helperText: Relative path below the BackupStorage location. Leave empty to use the lakehouse Instance name.
+                label: Object prefix
+                modes:
+                  edit:
+                    disabled: true
+              path: spec.parameters.prefix
+              uiType: text
+              validation:
+                regex:
+                  message: Use a relative object-store path without leading slashes, empty segments, or dot segments
+                  pattern: ^(?!/)(?!.*//)(?!.*(?:^|/)\.{1,2}(?:/|$)).+$
+            retainData:
+              fieldParams:
+                defaultValue: false
+                helperText: Keep the catalog database and role when the lakehouse Instance is deleted. Object data is always retained.
+                label: Retain catalog data
+              path: spec.parameters.retainData
+              uiType: toggle
+          componentsOrder:
+            - metadataSchema
+            - prefix
+            - retainData
+          description: Override generated lakehouse names or retain catalog state during cleanup.
+          label: Advanced configuration
         basicInfo:
           components:
+            catalog:
+              components:
+                cluster:
+                  fieldParams:
+                    helperText: Existing CNPG Cluster name. Use this for direct CloudNativePG integration.
+                    label: CloudNativePG Cluster
+                    modes:
+                      edit:
+                        disabled: true
+                  path: spec.parameters.catalog.cluster
+                  uiType: text
+                database:
+                  fieldParams:
+                    helperText: Leave empty to generate the database name from the lakehouse Instance.
+                    label: Database
+                    modes:
+                      edit:
+                        disabled: true
+                  path: spec.parameters.catalog.database
+                  uiType: text
+                  validation:
+                    regex:
+                      message: Use a lowercase PostgreSQL identifier of at most 63 characters
+                      pattern: ^[a-z_][a-z0-9_]{0,62}$
+                instanceRef:
+                  fieldParams:
+                    helperText: OpenEverest PostgreSQL Instance name. Leave empty when using a CloudNativePG Cluster directly.
+                    label: PostgreSQL Instance
+                    modes:
+                      edit:
+                        disabled: true
+                  path: spec.parameters.catalog.instanceRef
+                  uiType: text
+                  validation:
+                    celExpressions:
+                      - celExpr: has(spec.parameters) && has(spec.parameters.catalog) && ((has(spec.parameters.catalog.instanceRef) && spec.parameters.catalog.instanceRef != '') || (has(spec.parameters.catalog.cluster) && spec.parameters.catalog.cluster != ''))
+                        message: Set either a PostgreSQL Instance or a CloudNativePG Cluster
+                      - celExpr: '!has(spec.parameters) || !has(spec.parameters.catalog) || !(has(spec.parameters.catalog.instanceRef) && spec.parameters.catalog.instanceRef != '''' && has(spec.parameters.catalog.cluster) && spec.parameters.catalog.cluster != '''')'
+                        message: Set only one catalog reference
+                role:
+                  fieldParams:
+                    helperText: Leave empty to generate the login role from the lakehouse Instance.
+                    label: Role
+                    modes:
+                      edit:
+                        disabled: true
+                  path: spec.parameters.catalog.role
+                  uiType: text
+                  validation:
+                    regex:
+                      message: Use a lowercase PostgreSQL identifier of at most 63 characters
+                      pattern: ^[a-z_][a-z0-9_]{0,62}$
+              componentsOrder:
+                - instanceRef
+                - cluster
+                - database
+                - role
+              description: Select an existing PostgreSQL catalog provider. Set either an OpenEverest Instance or a CloudNativePG Cluster.
+              groupType: bordered
+              label: Catalog
+              uiType: group
+            storage:
+              components:
+                backend:
+                  fieldParams:
+                    displayEmpty: true
+                    helperText: Usually inferred from the BackupStorage. Set explicitly for generic S3-compatible storage.
+                    label: Storage backend
+                    modes:
+                      edit:
+                        disabled: true
+                    options:
+                      - label: AWS S3
+                        value: aws
+                      - label: MinIO
+                        value: minio
+                      - label: Ceph
+                        value: ceph
+                      - label: GCS S3 interoperability
+                        value: gcs
+                      - label: SeaweedFS
+                        value: seaweedfs
+                      - label: Other S3-compatible
+                        value: other
+                  path: spec.parameters.storage.backend
+                  uiType: select
+                credentialClass:
+                  fieldParams:
+                    defaultValue: bootstrap
+                    helperText: Bootstrap uses the BackupStorage credential. Other classes require a pre-provisioned scoped credential Secret.
+                    label: Credential class
+                    modes:
+                      edit:
+                        disabled: true
+                    options:
+                      - label: Bootstrap
+                        value: bootstrap
+                      - label: Read only
+                        value: read-only
+                      - label: Read and write
+                        value: read-write
+                      - label: Maintenance
+                        value: maintenance
+                  path: spec.parameters.storage.credentialClass
+                  uiType: select
+                  validation:
+                    required: true
+                credentialSecretRef:
+                  fieldParams:
+                    helperText: Required for non-bootstrap classes. The Secret must contain AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.
+                    label: Credential Secret
+                    modes:
+                      edit:
+                        disabled: true
+                  path: spec.parameters.storage.credentialSecretRef
+                  uiType: text
+                  validation:
+                    celExpressions:
+                      - celExpr: '!has(spec.parameters) || !has(spec.parameters.storage) || !has(spec.parameters.storage.credentialClass) || spec.parameters.storage.credentialClass == ''bootstrap'' || (has(spec.parameters.storage.credentialSecretRef) && spec.parameters.storage.credentialSecretRef != '''')'
+                        message: A non-bootstrap credential class requires a credential Secret
+                      - celExpr: '!has(spec.parameters) || !has(spec.parameters.storage) || !has(spec.parameters.storage.credentialClass) || spec.parameters.storage.credentialClass != ''bootstrap'' || !has(spec.parameters.storage.credentialSecretRef) || spec.parameters.storage.credentialSecretRef == '''''
+                        message: Do not set a credential Secret for bootstrap credentials
+                name:
+                  fieldParams:
+                    helperText: Name of a BackupStorage in the lakehouse Instance namespace.
+                    label: BackupStorage
+                    modes:
+                      edit:
+                        disabled: true
+                  path: spec.parameters.storage.name
+                  uiType: text
+                  validation:
+                    required: true
+              componentsOrder:
+                - name
+                - backend
+                - credentialClass
+                - credentialSecretRef
+              description: Select the existing S3-compatible BackupStorage that holds DuckLake Parquet data.
+              groupType: bordered
+              label: Object storage
+              uiType: group
             version:
               fieldParams:
                 label: Lakehouse version
@@ -116,10 +299,15 @@ spec:
               uiType: select
               validation:
                 required: true
-          description: Choose the DuckDB compatibility version for this lakehouse.
+          componentsOrder:
+            - version
+            - catalog
+            - storage
+          description: Choose the DuckDB compatibility version and the dependencies that store this lakehouse.
           label: Lakehouse
       sectionsOrder:
         - basicInfo
+        - advanced
   versions:
     - components:
         lakehouse: 1.5.6
