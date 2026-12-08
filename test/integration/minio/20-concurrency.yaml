@@ -34,6 +34,8 @@ spec:
               while [ ! -e /work/reader-observed ]; do sleep 0.05; done
               cat > /work/write-rest.sql <<'SQL'
               LOAD httpfs;
+              SET ca_cert_file = '/cert/ca.pem';
+              SET enable_server_cert_verification = true;
               CREATE SECRET storage_secret (
                 TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'),
                 SECRET getenv('S3_SECRET_ACCESS_KEY'), REGION 'us-east-1',
