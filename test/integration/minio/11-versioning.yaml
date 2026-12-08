@@ -14,6 +14,8 @@ spec:
           args:
             - |
               mc alias set test https://minio:9000 minioadmin minioadmin --insecure
+              mc rm --versions --recursive --force \
+                test/backups/provider-conformance/lake-a/versioned.txt >/dev/null 2>&1 || true
               printf 'version-one' > /work/object.txt
               mc cp /work/object.txt test/backups/provider-conformance/lake-a/versioned.txt
               printf 'version-two' > /work/object.txt
@@ -24,7 +26,8 @@ spec:
               ! mc stat test/backups/provider-conformance/lake-a/versioned.txt
               marker="$(mc ls --versions --json test/backups/provider-conformance/lake-a/versioned.txt \
                 | grep '"isDeleteMarker":true' \
-                | sed -n 's/.*"versionId":"\([^"]*\)".*/\1/p')"
+              | sed -n 's/.*"versionId":"\([^"]*\)".*/\1/p' \
+              | head -1)"
               test -n "$marker"
               mc rm --version-id "$marker" test/backups/provider-conformance/lake-a/versioned.txt
               test "$(mc cat test/backups/provider-conformance/lake-a/versioned.txt)" = version-two
