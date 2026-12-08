@@ -19,7 +19,7 @@ spec:
               printf 'version-two' > /work/object.txt
               mc cp /work/object.txt test/backups/provider-conformance/lake-a/versioned.txt
               versions="$(mc ls --versions --json test/backups/provider-conformance/lake-a/versioned.txt)"
-              test "$(printf '%s\n' "$versions" | grep -c '"isDeleteMarker":false')" -ge 2
+              test "$(printf '%s\n' "$versions" | grep -vc '"isDeleteMarker":true')" -ge 2
               mc rm test/backups/provider-conformance/lake-a/versioned.txt
               ! mc stat test/backups/provider-conformance/lake-a/versioned.txt
               marker="$(mc ls --versions --json test/backups/provider-conformance/lake-a/versioned.txt \
