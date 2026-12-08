@@ -270,17 +270,17 @@ func maintenanceSQL(
 	preOrphans := "CREATE TEMP TABLE maintenance_orphan_candidates(path VARCHAR);"
 	preOrphanSizes := "CREATE TEMP TABLE maintenance_orphan_sizes(path VARCHAR, size BIGINT);"
 	if spec.ExpireSnapshots || spec.Compact {
-		preScheduled = "CREATE TEMP TABLE maintenance_scheduled_candidates AS SELECT path FROM ducklake_cleanup_old_files('lake', dry_run => true, older_than => (SELECT orphan_floor FROM maintenance_policy));"
-		preScheduledSizes = "CREATE TEMP TABLE maintenance_scheduled_sizes AS SELECT filename AS path, size::BIGINT AS size FROM read_blob(coalesce((SELECT list(path) FROM maintenance_scheduled_candidates), []::VARCHAR[]));"
+		preScheduled = "CREATE TEMP TABLE maintenance_scheduled_candidates AS SELECT path FROM ducklake_cleanup_old_files('lake', dry_run => true, older_than => getvariable('maintenance_orphan_floor'));"
+		preScheduledSizes = "SET VARIABLE maintenance_scheduled_paths = (SELECT coalesce(list(path), []::VARCHAR[]) FROM maintenance_scheduled_candidates); CREATE TEMP TABLE maintenance_scheduled_sizes AS SELECT filename AS path, size::BIGINT AS size FROM read_blob(getvariable('maintenance_scheduled_paths'));"
 	}
 	if spec.CleanupOrphans {
-		preOrphans = "CREATE TEMP TABLE maintenance_orphan_candidates AS SELECT path FROM ducklake_delete_orphaned_files('lake', dry_run => true, older_than => (SELECT orphan_floor FROM maintenance_policy));"
-		preOrphanSizes = "CREATE TEMP TABLE maintenance_orphan_sizes AS SELECT filename AS path, size::BIGINT AS size FROM read_blob(coalesce((SELECT list(path) FROM maintenance_orphan_candidates), []::VARCHAR[]));"
+		preOrphans = "CREATE TEMP TABLE maintenance_orphan_candidates AS SELECT path FROM ducklake_delete_orphaned_files('lake', dry_run => true, older_than => getvariable('maintenance_orphan_floor'));"
+		preOrphanSizes = "SET VARIABLE maintenance_orphan_paths = (SELECT coalesce(list(path), []::VARCHAR[]) FROM maintenance_orphan_candidates); CREATE TEMP TABLE maintenance_orphan_sizes AS SELECT filename AS path, size::BIGINT AS size FROM read_blob(getvariable('maintenance_orphan_paths'));"
 	}
 	if spec.ExpireSnapshots {
 		if destructive {
 			actions = append(actions,
-				"CREATE TEMP TABLE maintenance_expired_snapshots AS SELECT * FROM ducklake_expire_snapshots('lake', older_than => (SELECT snapshot_floor FROM maintenance_policy));")
+				"CREATE TEMP TABLE maintenance_expired_snapshots AS SELECT * FROM ducklake_expire_snapshots('lake', older_than => getvariable('maintenance_snapshot_floor'));")
 		}
 	}
 	if spec.Compact && destructive {
@@ -289,14 +289,14 @@ func maintenanceSQL(
 	}
 	if destructive && (spec.ExpireSnapshots || spec.Compact) {
 		actions = append(actions,
-			"CREATE TEMP TABLE maintenance_scheduled_deleted AS SELECT path FROM ducklake_cleanup_old_files('lake', dry_run => false, older_than => (SELECT orphan_floor FROM maintenance_policy));")
+			"CREATE TEMP TABLE maintenance_scheduled_deleted AS SELECT path FROM ducklake_cleanup_old_files('lake', dry_run => false, older_than => getvariable('maintenance_orphan_floor'));")
 	} else {
 		actions = append(actions,
 			"CREATE TEMP TABLE maintenance_scheduled_deleted(path VARCHAR);")
 	}
 	if spec.CleanupOrphans && destructive {
 		actions = append(actions,
-			"CREATE TEMP TABLE maintenance_orphans_deleted AS SELECT path FROM ducklake_delete_orphaned_files('lake', dry_run => false, older_than => (SELECT orphan_floor FROM maintenance_policy));")
+			"CREATE TEMP TABLE maintenance_orphans_deleted AS SELECT path FROM ducklake_delete_orphaned_files('lake', dry_run => false, older_than => getvariable('maintenance_orphan_floor'));")
 	} else {
 		actions = append(actions,
 			"CREATE TEMP TABLE maintenance_orphans_deleted(path VARCHAR);")
@@ -344,6 +344,8 @@ SELECT
       THEN now() - (%d * INTERVAL '1 second')
     ELSE %s
   END AS orphan_floor;
+SET VARIABLE maintenance_snapshot_floor = (SELECT snapshot_floor FROM maintenance_policy);
+SET VARIABLE maintenance_orphan_floor = (SELECT orphan_floor FROM maintenance_policy);
 %s
 %s
 %s
