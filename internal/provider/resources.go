@@ -454,10 +454,7 @@ func buildStartupSQL(desired *desiredLake, attachSpec string) string {
 SET enable_server_cert_verification = true;
 `
 	}
-	return fmt.Sprintf(`INSTALL httpfs;
-INSTALL postgres;
-INSTALL ducklake;
-LOAD httpfs;
+	return fmt.Sprintf(`LOAD httpfs;
 LOAD postgres;
 LOAD ducklake;
 %s

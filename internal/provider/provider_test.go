@@ -534,7 +534,6 @@ func TestStartupSQLUsesMountedSecretFiles(t *testing.T) {
 	attach := "ATTACH 'ducklake:postgres:' AS lake (DATA_PATH 's3://backups/team/')"
 	sql := buildStartupSQL(&desiredLake{}, attach)
 	for _, expected := range []string{
-		"INSTALL ducklake",
 		"LOAD ducklake",
 		"SET VARIABLE catalog_password =",
 		"/var/run/plugin-duckdb/connection/catalogPassword",
@@ -545,6 +544,9 @@ func TestStartupSQLUsesMountedSecretFiles(t *testing.T) {
 	} {
 		if !strings.Contains(sql, expected) {
 			t.Fatalf("startup SQL does not contain %q:\n%s", expected, sql)
+		}
+		if strings.Contains(sql, "INSTALL ") {
+			t.Fatalf("startup SQL attempts a runtime extension install:\n%s", sql)
 		}
 	}
 	for _, secret := range []string{"catalog-password-value", "storage-secret-value"} {
