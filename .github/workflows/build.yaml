@@ -28,7 +28,7 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository_owner }}/provider-ducklake
   DUCKDB_RUNNER_IMAGE_NAME: ${{ github.repository_owner }}/provider-ducklake-duckdb
-  DUCKDB_VERSION: "1.5.6"
+  DUCKDB_VERSION: "1.5.6-v1"
 
 jobs:
   prepare:
@@ -127,6 +127,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
 
       - name: Set up DuckDB runner metadata
+        if: env.IS_TAG == 'true'
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         id: runner-meta
         with:
@@ -139,6 +140,7 @@ jobs:
             org.opencontainers.image.licenses=Apache-2.0
 
       - name: Build and push DuckDB runner
+        if: env.IS_TAG == 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
@@ -195,6 +197,7 @@ jobs:
           fi
 
       - name: Create DuckDB runner multi-arch manifest
+        if: env.IS_TAG == 'true'
         run: |
           RUNNER_IMAGE="$REGISTRY/$DUCKDB_RUNNER_IMAGE_NAME"
           docker buildx imagetools create -t "$RUNNER_IMAGE:$DUCKDB_VERSION" \

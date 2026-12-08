@@ -6,7 +6,7 @@ componentTypes:
     ducklake:
         defaultVersion: 1.5.6
         versions:
-            - image: ghcr.io/openeverest/provider-ducklake-duckdb:1.5.6
+            - image: ghcr.io/openeverest/provider-ducklake-duckdb:1.5.6-v1
               version: 1.5.6
 
 defaultVersion: "1.0.0"

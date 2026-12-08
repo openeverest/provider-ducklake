@@ -430,6 +430,15 @@ func TestMaintenanceSafetyRequiresRecoveryAndVerifiedCapabilities(t *testing.T) 
 	}
 
 	desired.storageBackend = storageSupportMatrix[backendSeaweedFS]
+	desired.storageCABundle = []byte("certified CA")
+	safety, err = maintenanceIsSafe(ctx, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if safety.Safe || safety.Reason != "StorageCustomCAUnsupported" {
+		t.Fatalf("safety = %+v, want a custom-CA block", safety)
+	}
+	desired.storageCABundle = nil
 	safety, err = maintenanceIsSafe(ctx, desired)
 	if err != nil {
 		t.Fatal(err)

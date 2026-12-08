@@ -218,6 +218,13 @@ func maintenanceIsSafe(c *controller.Context, desired *desiredLake) (maintenance
 			}, nil
 		}
 	}
+	if len(desired.storageCABundle) != 0 {
+		return maintenanceSafety{
+			Reason: "StorageCustomCAUnsupported",
+			Message: "DuckLake cleanup functions cannot use a custom storage CA; " +
+				"maintenance is blocked until the target supports that configuration",
+		}, nil
+	}
 	recovery, err := recoveryDetails(c, desired)
 	if err != nil {
 		return maintenanceSafety{}, err
