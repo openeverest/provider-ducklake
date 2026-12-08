@@ -570,6 +570,7 @@ func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
 	}
 	addStorageCABundleToPod(
 		&job.Spec.Template.Spec, secretName, desired.storageCABundle)
+	secureOperationPod(&job.Spec.Template.Spec)
 	job.Labels = labels
 	job.Labels["ducklake.openeverest.io/initialization"] = "true"
 	job.Labels["ducklake.openeverest.io/initialization-revision"] = revision

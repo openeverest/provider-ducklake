@@ -223,6 +223,7 @@ func TestOperationReportIsSingleBoundedRedactedJSON(t *testing.T) {
 		}
 	}
 	for _, required := range []string{
+		`mkdir -p "${HOME:-/tmp}"`,
 		`raw_report="$(duckdb`,
 		`wc -c`,
 		`-gt 4096`,
@@ -246,9 +247,10 @@ func TestOperationPodCarriesCertifiedStorageCA(t *testing.T) {
 	desired.storageCABundle = []byte("certified CA")
 	pod := operationPodTemplate(desired, nil, "SELECT 1")
 
-	if len(pod.Spec.Volumes) != 1 ||
+	if len(pod.Spec.Volumes) != 2 ||
 		pod.Spec.Volumes[0].Secret == nil ||
-		pod.Spec.Volumes[0].Secret.SecretName != runtimeSecretName(desired.instanceName) {
+		pod.Spec.Volumes[0].Secret.SecretName != runtimeSecretName(desired.instanceName) ||
+		pod.Spec.Volumes[1].EmptyDir == nil {
 		t.Fatalf("operation Pod did not mount the runtime storage CA: %+v", pod.Spec.Volumes)
 	}
 	found := false
@@ -269,6 +271,38 @@ func TestOperationPodCarriesCertifiedStorageCA(t *testing.T) {
 		if !strings.Contains(operationSQL, expected) {
 			t.Fatalf("operation SQL does not contain %q", expected)
 		}
+	}
+}
+
+func TestOperationPodUsesRestrictedSecurityContext(t *testing.T) {
+	t.Parallel()
+
+	pod := operationPodTemplate(inventoryTestDesired(), nil, "SELECT 1")
+	if pod.Spec.SecurityContext == nil ||
+		pod.Spec.SecurityContext.RunAsNonRoot == nil ||
+		!*pod.Spec.SecurityContext.RunAsNonRoot ||
+		pod.Spec.SecurityContext.RunAsUser != nil ||
+		pod.Spec.SecurityContext.RunAsGroup != nil ||
+		pod.Spec.SecurityContext.FSGroup != nil ||
+		pod.Spec.SecurityContext.SeccompProfile == nil ||
+		pod.Spec.SecurityContext.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+		t.Fatalf("operation Pod security context = %#v", pod.Spec.SecurityContext)
+	}
+	security := pod.Spec.Containers[0].SecurityContext
+	if security == nil ||
+		security.AllowPrivilegeEscalation == nil ||
+		*security.AllowPrivilegeEscalation ||
+		security.ReadOnlyRootFilesystem == nil ||
+		!*security.ReadOnlyRootFilesystem ||
+		security.Capabilities == nil ||
+		len(security.Capabilities.Drop) != 1 ||
+		security.Capabilities.Drop[0] != "ALL" {
+		t.Fatalf("operation container security context = %#v", security)
+	}
+	if len(pod.Spec.Containers[0].VolumeMounts) != 1 ||
+		pod.Spec.Containers[0].VolumeMounts[0].Name != "tmp" ||
+		pod.Spec.Containers[0].VolumeMounts[0].MountPath != "/tmp" {
+		t.Fatalf("operation container temp mount = %#v", pod.Spec.Containers[0].VolumeMounts)
 	}
 }
 

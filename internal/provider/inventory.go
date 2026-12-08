@@ -150,7 +150,44 @@ func operationPodTemplate(
 		},
 	}
 	addStorageCABundleToPod(&template.Spec, runtimeSecretName(desired.instanceName), desired.storageCABundle)
+	secureOperationPod(&template.Spec)
 	return template
+}
+
+func secureOperationPod(pod *corev1.PodSpec) {
+	runAsNonRoot := true
+	allowPrivilegeEscalation := false
+	readOnlyRootFilesystem := true
+	pod.SecurityContext = &corev1.PodSecurityContext{
+		RunAsNonRoot: &runAsNonRoot,
+		SeccompProfile: &corev1.SeccompProfile{
+			Type: corev1.SeccompProfileTypeRuntimeDefault,
+		},
+	}
+	pod.Volumes = append(pod.Volumes, corev1.Volume{
+		Name: "tmp",
+		VolumeSource: corev1.VolumeSource{
+			EmptyDir: &corev1.EmptyDirVolumeSource{},
+		},
+	})
+	for i := range pod.Containers {
+		container := &pod.Containers[i]
+		container.SecurityContext = &corev1.SecurityContext{
+			AllowPrivilegeEscalation: &allowPrivilegeEscalation,
+			Capabilities: &corev1.Capabilities{
+				Drop: []corev1.Capability{"ALL"},
+			},
+			ReadOnlyRootFilesystem: &readOnlyRootFilesystem,
+		}
+		container.Env = append(container.Env,
+			corev1.EnvVar{Name: "HOME", Value: "/tmp/duckdb-home"},
+			corev1.EnvVar{Name: "XDG_CACHE_HOME", Value: "/tmp/duckdb-home/.cache"},
+		)
+		container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
+			Name:      "tmp",
+			MountPath: "/tmp",
+		})
+	}
 }
 
 func addStorageCABundleToPod(
@@ -294,6 +331,7 @@ SET enable_server_cert_verification = true;
 }
 
 const operationRunnerScript = `set -eu
+mkdir -p "${HOME:-/tmp}" "${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}"
 raw_report="$(duckdb -noheader -list -bail -c "$1")"
 report="$(printf '%s\n' "$raw_report" | awk 'NF { last = $0 } END { if (last != "") print last }')"
 report_bytes="$(printf '%s' "$report" | wc -c | tr -d ' ')"

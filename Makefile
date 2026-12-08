@@ -134,7 +134,20 @@ helm-uninstall: ## Uninstall the provider using Helm.
 
 .PHONY: helm-template
 helm-template: helm-deps ## Render Helm chart templates locally (dry-run).
-	helm template provider-ducklake $(CHART_DIR)
+	helm template provider-ducklake $(CHART_DIR) \
+		--api-versions security.openshift.io/v1/SecurityContextConstraints
+	@manifest=$$(mktemp); \
+		helm template provider-ducklake $(CHART_DIR) \
+			--api-versions security.openshift.io/v1/SecurityContextConstraints > $$manifest; \
+		! grep -Eq '^[[:space:]]+(runAsUser|runAsGroup|fsGroup):' $$manifest || \
+			{ echo "provider chart must not set fixed pod IDs"; rm $$manifest; exit 1; }; \
+		grep -q 'type: RuntimeDefault' $$manifest || \
+			{ echo "provider chart is missing RuntimeDefault seccomp"; rm $$manifest; exit 1; }; \
+		rm $$manifest
+	@grep -q '^USER 65532:65532$$' build/package/duckdb-runner/Dockerfile || \
+		{ echo "DuckDB runner image must declare a non-root user"; exit 1; }
+	@grep -q 'HOME=/tmp/duckdb-home' build/package/duckdb-runner/Dockerfile || \
+		{ echo "DuckDB runner image must use a writable temporary HOME"; exit 1; }
 
 ##@ Testing
 
