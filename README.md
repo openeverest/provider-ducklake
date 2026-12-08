@@ -3,6 +3,12 @@
 Pre-alpha provider that materializes one durable DuckLake lakehouse as an
 OpenEverest `Instance`.
 
+## Compatibility
+
+| provider-ducklake | OpenEverest contract | DuckDB | Kubernetes |
+| --- | --- | --- | --- |
+| `0.1.x` | `2.0.0-alpha.1.next` | `1.5.6` | `1.32` - `1.37` |
+
 The provider deliberately owns **lakehouse state**, not query compute:
 
 ```text
