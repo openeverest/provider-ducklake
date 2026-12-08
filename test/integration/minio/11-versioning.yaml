@@ -24,7 +24,7 @@ spec:
               ! mc stat test/backups/provider-conformance/lake-a/versioned.txt
               marker="$(mc ls --versions --json test/backups/provider-conformance/lake-a/versioned.txt \
                 | grep '"isDeleteMarker":true' \
-                | sed -n 's/.*"versionID":"\([^"]*\)".*/\1/p')"
+                | sed -n 's/.*"versionId":"\([^"]*\)".*/\1/p')"
               test -n "$marker"
               mc rm --version-id "$marker" test/backups/provider-conformance/lake-a/versioned.txt
               test "$(mc cat test/backups/provider-conformance/lake-a/versioned.txt)" = version-two
