@@ -150,6 +150,13 @@ rules:
   - list
   - watch
 - apiGroups:
+  - core.openeverest.io
+  resources:
+  - providers/status
+  verbs:
+  - get
+  - patch
+- apiGroups:
   - postgresql.cnpg.io
   resources:
   - clusters
