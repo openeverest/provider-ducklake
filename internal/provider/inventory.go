@@ -293,15 +293,11 @@ SET enable_server_cert_verification = true;
 }
 
 const operationRunnerScript = `set -eu
-report="$(duckdb -noheader -list -bail -c "$1")"
+raw_report="$(duckdb -noheader -list -bail -c "$1")"
+report="$(printf '%s\n' "$raw_report" | awk 'NF { last = $0 } END { if (last != "") print last }')"
 report_bytes="$(printf '%s' "$report" | wc -c | tr -d ' ')"
 if [ "$report_bytes" -eq 0 ] || [ "$report_bytes" -gt 4096 ]; then
   echo "operation report must contain 1 to 4096 bytes" >&2
-  exit 1
-fi
-line_count="$(printf '%s\n' "$report" | awk 'END { print NR }')"
-if [ "$line_count" -ne 1 ]; then
-  echo "operation report must be exactly one line" >&2
   exit 1
 fi
 printf '%s' "$report" > /dev/termination-log`

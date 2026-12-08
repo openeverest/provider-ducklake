@@ -223,10 +223,10 @@ func TestOperationReportIsSingleBoundedRedactedJSON(t *testing.T) {
 		}
 	}
 	for _, required := range []string{
-		`report="$(duckdb`,
+		`raw_report="$(duckdb`,
 		`wc -c`,
 		`-gt 4096`,
-		`line_count`,
+		`awk 'NF { last = $0 }`,
 		`printf '%s' "$report" > /dev/termination-log`,
 	} {
 		if !strings.Contains(operationRunnerScript, required) {
