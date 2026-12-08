@@ -4,7 +4,7 @@ go 1.27.1
 
 require (
 	github.com/cloudnative-pg/cloudnative-pg v1.30.2
-	github.com/openeverest/openeverest/v2 v2.0.0-alpha.1
+	github.com/openeverest/openeverest/v2 v2.0.0-dev.2.0.20261204152111-ec5d810cdeee
 	github.com/prometheus/client_golang v1.25.0
 	k8s.io/api v0.37.2
 	k8s.io/apimachinery v0.37.2
