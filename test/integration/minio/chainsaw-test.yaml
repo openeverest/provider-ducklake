@@ -1,0 +1,186 @@
+---
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: minio-storage
+spec:
+  description: MinIO TLS, lifecycle, scoping, versioning, recovery, and concurrency conformance.
+  catch:
+    - script:
+        content: |
+          kubectl -n $NAMESPACE get deployment,service,job,pod,secret,configmap -o yaml
+    - podLogs:
+        namespace: $NAMESPACE
+        selector: app=minio
+        tail: 200
+    - podLogs:
+        namespace: $NAMESPACE
+        selector: app=ducklake-catalog
+        tail: 200
+  steps:
+    - name: create-throwaway-tls-secret
+      try:
+        - script:
+            content: |
+              cert_dir="$PROVIDER_ROOT_PATH/.chainsaw-minio-${NAMESPACE}"
+              trap 'rm -f "$cert_dir/tls.crt" "$cert_dir/tls.key"; rmdir "$cert_dir" 2>/dev/null || true' EXIT
+              mkdir -p "$cert_dir"
+              openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 2 \
+                -subj /CN=minio \
+                -addext subjectAltName=DNS:minio,DNS:localhost,IP:127.0.0.1 \
+                -keyout "$cert_dir/tls.key" \
+                -out "$cert_dir/tls.crt" >/dev/null 2>&1
+              kubectl -n "$NAMESPACE" create secret tls minio-tls \
+                --cert "$cert_dir/tls.crt" \
+                --key "$cert_dir/tls.key" \
+                --dry-run=client -o yaml | kubectl apply -f -
+    - name: install-minio-and-catalog
+      try:
+        - apply:
+            file: 00-minio.yaml
+        - wait:
+            apiVersion: apps/v1
+            kind: Deployment
+            name: minio
+            for: {condition: {name: Available}}
+        - wait:
+            apiVersion: apps/v1
+            kind: Deployment
+            name: ducklake-catalog
+            for: {condition: {name: Available}}
+        - wait:
+            apiVersion: backup.openeverest.io/v1alpha1
+            kind: BackupStorage
+            name: minio-s3
+            for:
+              condition:
+                name: Accepted
+    - name: configure-bucket-policies-and-versioning
+      try:
+        - apply: {file: 01-bootstrap.yaml}
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-bootstrap
+            for: {condition: {name: Complete}}
+    - name: verify-basic-tls-path-style-lifecycle
+      try:
+        - apply: {file: 10-basic.yaml}
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-basic-lifecycle
+            for: {condition: {name: Complete}}
+    - name: verify-versioning-and-delete-markers
+      try:
+        - apply: {file: 11-versioning.yaml}
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-versioning-delete-marker
+            for: {condition: {name: Complete}}
+    - name: verify-concurrent-read-write
+      try:
+        - apply: {file: 20-concurrency.yaml}
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-concurrent-io
+            for: {condition: {name: Complete}}
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-concurrent-validate
+            for: {condition: {name: Complete}}
+    - name: verify-scoped-credentials
+      try:
+        - apply: {file: 30-scoped.yaml}
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-scoped-write
+            for: {condition: {name: Complete}}
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-scoped-read
+            for: {condition: {name: Complete}}
+    - name: verify-policy-denials
+      try:
+        - apply: {file: 31-scoped-denied.yaml}
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-cross-prefix-denied
+            for: {condition: {name: Failed}}
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-readonly-write-denied
+            for: {condition: {name: Failed}}
+    - name: create-recovery-probe
+      try:
+        - apply: {file: 40-recovery.yaml}
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-recovery-write
+            for: {condition: {name: Complete}}
+    - name: verify-retained-object-recovery
+      try:
+        - apply: {file: 41-recovery-restore.yaml}
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-recovery-restore
+            for: {condition: {name: Complete}}
+    - name: verify-lifecycle-rules-remain-absent
+      try:
+        - apply: {file: 50-safety.yaml}
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: minio-lifecycle-safety
+            for: {condition: {name: Complete}}
+    - name: capture-successful-evidence
+      try:
+        - script:
+            content: |
+              set -eu
+              evidence="$PROVIDER_ROOT_PATH/.conformance-evidence/minio"
+              mkdir -p "$evidence"
+              run_id="${GITHUB_RUN_ID:-local}"
+              run_attempt="${GITHUB_RUN_ATTEMPT:-0}"
+              run_dir="$evidence/${run_id}-${run_attempt}-${NAMESPACE}"
+              mkdir -p "$run_dir/logs"
+              {
+                echo "schema=openeverest-ducklake-minio-evidence/v1"
+                echo "git_commit=$(git -C "$PROVIDER_ROOT_PATH" rev-parse HEAD)"
+                echo "git_ref=${GITHUB_REF:-$(git -C "$PROVIDER_ROOT_PATH" branch --show-current)}"
+                echo "github_run_id=$run_id"
+                echo "github_run_attempt=$run_attempt"
+                echo "namespace=$NAMESPACE"
+                echo "minio_release=$MINIO_SERVER_VERSION"
+                echo "minio_image=minio/minio:${MINIO_SERVER_VERSION}-cpuv1"
+                echo "minio_client_release=$MINIO_CLIENT_VERSION"
+                echo "duckdb_version=$DUCKDB_VERSION"
+                echo "result=success"
+                echo "captured_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              } > "$run_dir/metadata.env"
+              kubectl -n "$NAMESPACE" get deployment minio \
+                -o jsonpath='{range .spec.template.spec.containers[?(@.name=="minio")]}{.image}{"\n"}{end}' \
+                > "$run_dir/minio-image.txt"
+              kubectl -n "$NAMESPACE" get pods -l app=minio \
+                -o custom-columns=NAME:.metadata.name,IMAGE:.spec.containers[0].image,IMAGE_ID:.status.containerStatuses[0].imageID \
+                --no-headers > "$run_dir/minio-pods.txt"
+              kubectl -n "$NAMESPACE" get jobs -o wide > "$run_dir/jobs.txt"
+              kubectl -n "$NAMESPACE" get pods \
+                -o custom-columns=POD:.metadata.name,IMAGES:.spec.containers[*].image,IMAGE_IDS:.status.containerStatuses[*].imageID \
+                --no-headers > "$run_dir/pods-and-image-ids.txt"
+              for job in $(kubectl -n "$NAMESPACE" get jobs -o jsonpath='{.items[*].metadata.name}'); do
+                for pod in $(kubectl -n "$NAMESPACE" get pods \
+                  -l "job-name=$job" -o jsonpath='{.items[*].metadata.name}'); do
+                  kubectl -n "$NAMESPACE" logs "$pod" --all-containers \
+                    > "$run_dir/logs/$job-$pod.log" 2>&1 || true
+                done
+              done

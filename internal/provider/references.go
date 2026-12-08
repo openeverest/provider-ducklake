@@ -25,14 +25,18 @@ type lakeReferences struct {
 	cluster         types.NamespacedName
 	catalogInstance types.NamespacedName
 	storage         types.NamespacedName
-	secret          types.NamespacedName
+	secrets         []types.NamespacedName
 }
 
 func (r *referenceIndex) remember(c *controller.Context, desired *desiredLake) {
-	r.rememberParameters(c, &desired.parameters, desired.storageSecretRef)
+	r.rememberParameters(c, &desired.parameters, desired.storageSecretRef, desired.storageCASecretRef)
 }
 
-func (r *referenceIndex) rememberParameters(c *controller.Context, params *definition.Parameters, storageSecret string) {
+func (r *referenceIndex) rememberParameters(
+	c *controller.Context,
+	params *definition.Parameters,
+	storageSecrets ...string,
+) {
 	instance := types.NamespacedName{Namespace: c.Namespace(), Name: c.Name()}
 	cluster := params.Catalog.Cluster
 	if cluster == "" {
@@ -48,8 +52,12 @@ func (r *referenceIndex) rememberParameters(c *controller.Context, params *defin
 			Name:      params.Catalog.InstanceRef,
 		}
 	}
-	if storageSecret != "" {
-		refs.secret = types.NamespacedName{Namespace: c.Namespace(), Name: storageSecret}
+	for _, name := range storageSecrets {
+		if name == "" {
+			continue
+		}
+		refs.secrets = append(refs.secrets,
+			types.NamespacedName{Namespace: c.Namespace(), Name: name})
 	}
 
 	r.mu.Lock()
@@ -66,8 +74,8 @@ func (r *referenceIndex) rememberParameters(c *controller.Context, params *defin
 	if refs.storage.Name != "" {
 		addReference(r.storages, refs.storage, instance)
 	}
-	if refs.secret.Name != "" {
-		addReference(r.secrets, refs.secret, instance)
+	for _, secret := range refs.secrets {
+		addReference(r.secrets, secret, instance)
 	}
 }
 
@@ -86,7 +94,9 @@ func (r *referenceIndex) forgetLocked(instance types.NamespacedName) {
 	removeReference(r.clusters, refs.cluster, instance)
 	removeReference(r.catalogInstances, refs.catalogInstance, instance)
 	removeReference(r.storages, refs.storage, instance)
-	removeReference(r.secrets, refs.secret, instance)
+	for _, secret := range refs.secrets {
+		removeReference(r.secrets, secret, instance)
+	}
 	delete(r.instances, instance)
 }
 

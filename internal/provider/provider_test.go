@@ -67,6 +67,18 @@ func TestValidate(t *testing.T) {
 			want:   1,
 		},
 		{
+			name:   "immutable storage backend version",
+			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","backend":"minio","backendVersion":"RELEASE.2025-04-22T22-12-26Z"}}`,
+			old:    `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","backend":"minio"}}`,
+			want:   1,
+		},
+		{
+			name:   "immutable storage attestations",
+			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","backend":"minio","backendVersion":"RELEASE.2025-04-22T22-12-26Z","attestations":{"recovery":true}}}`,
+			old:    `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","backend":"minio","backendVersion":"RELEASE.2025-04-22T22-12-26Z"}}`,
+			want:   1,
+		},
+		{
 			name:   "unknown credential class",
 			params: `{"catalog":{"cluster":"catalog"},"storage":{"name":"lake","credentialClass":"owner"}}`,
 			want:   1,
@@ -253,12 +265,16 @@ func TestResolveStorageBackend(t *testing.T) {
 	tests := []struct {
 		name     string
 		explicit string
+		version  string
 		impl     s3class.Implementation
 		want     string
 		wantErr  bool
 	}{
 		{name: "derive aws", impl: s3class.ImplementationAWS, want: backendAWS},
-		{name: "derive minio", impl: s3class.ImplementationMinIO, want: backendMinIO},
+		{name: "derive minio without version", impl: s3class.ImplementationMinIO, want: backendMinIO},
+		{name: "derive certified minio", impl: s3class.ImplementationMinIO, version: minIOCertifiedRelease, want: backendMinIO},
+		{name: "future minio release remains unknown", impl: s3class.ImplementationMinIO, version: "RELEASE.2099-01-01T00-00-00Z", want: backendMinIO},
+		{name: "version on aws", impl: s3class.ImplementationAWS, version: minIOCertifiedRelease, wantErr: true},
 		{name: "identify seaweedfs generic endpoint", explicit: backendSeaweedFS, impl: s3class.ImplementationOther, want: backendSeaweedFS},
 		{name: "conflicting implementation", explicit: backendMinIO, impl: s3class.ImplementationAWS, wantErr: true},
 		{name: "unknown override", explicit: "custom", impl: s3class.ImplementationOther, wantErr: true},
@@ -266,7 +282,8 @@ func TestResolveStorageBackend(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := resolveStorageBackend(tt.explicit, s3class.Parameters{Implementation: tt.impl})
+			got, err := resolveStorageBackend(
+				tt.explicit, tt.version, s3class.Parameters{Implementation: tt.impl}, nil)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("expected backend resolution to fail")
@@ -351,6 +368,116 @@ func TestResolveStorageCredentialClassRejectsUnverifiedBackend(t *testing.T) {
 	}
 }
 
+func TestResolveStorageCredentialClassAcceptsCertifiedMinIO(t *testing.T) {
+	t.Parallel()
+
+	backend, err := resolveStorageBackend(
+		"", minIOCertifiedRelease,
+		s3class.Parameters{Implementation: s3class.ImplementationMinIO}, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := resolveStorageCredentialClass(
+		string(storageCredentialReadWrite), "lake-scoped", backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != storageCredentialReadWrite {
+		t.Fatalf("credential class = %q, want %q", got, storageCredentialReadWrite)
+	}
+}
+
+func TestMinIOStorageCapabilitiesAreExplicitlyCertified(t *testing.T) {
+	t.Parallel()
+
+	minio, err := resolveStorageBackend(
+		"", "RELEASE.2025-04-22T22-12-26Z",
+		s3class.Parameters{Implementation: s3class.ImplementationMinIO},
+		&definition.StorageBackendAttestations{
+			Versioning: true, DeleteMarkers: true, Recovery: true,
+			LifecycleRulesSafe: true,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]capability{
+		"basic operations":   minio.BasicOperations,
+		"TLS and path style": minio.TLSPathStyle,
+		"prefix isolation":   minio.PrefixIsolation,
+		"concurrent I/O":     minio.ConcurrentIO,
+		"versioning":         minio.Versioning,
+		"delete markers":     minio.DeleteMarkers,
+		"scoped credentials": minio.ScopedCredentials,
+		"lifecycle rules":    minio.LifecycleRules,
+		"retained recovery":  minio.Recovery,
+	} {
+		if got != capabilityVerified {
+			t.Errorf("%s = %q, want verified", name, got)
+		}
+	}
+
+	aws := storageSupportMatrix[backendAWS]
+	if aws.BasicOperations != capabilityUnknown || aws.Recovery != capabilityUnknown {
+		t.Fatal("AWS capabilities must not be inferred from MinIO certification")
+	}
+
+	undeclared, err := resolveStorageBackend(
+		"", "",
+		s3class.Parameters{Implementation: s3class.ImplementationMinIO}, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if undeclared.BasicOperations != capabilityUnknown ||
+		undeclared.Recovery != capabilityUnknown {
+		t.Fatal("MinIO capabilities must be unknown without a certified version declaration")
+	}
+	older, err := resolveStorageBackend(
+		"", "RELEASE.2025-04-08T15-41-24Z",
+		s3class.Parameters{Implementation: s3class.ImplementationMinIO}, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if older.BasicOperations != capabilityUnknown {
+		t.Fatal("an untested MinIO release must remain unknown")
+	}
+	future, err := resolveStorageBackend(
+		"", "RELEASE.2099-01-01T00-00-00Z",
+		s3class.Parameters{Implementation: s3class.ImplementationMinIO}, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if future.BasicOperations != capabilityUnknown {
+		t.Fatal("a future MinIO release must not inherit certification")
+	}
+	baseCapabilities, err := resolveStorageBackend(
+		"", minIOCertifiedRelease,
+		s3class.Parameters{Implementation: s3class.ImplementationMinIO}, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]capability{
+		"versioning": baseCapabilities.Versioning, "delete markers": baseCapabilities.DeleteMarkers,
+		"lifecycle rules": baseCapabilities.LifecycleRules, "recovery": baseCapabilities.Recovery,
+	} {
+		if got != capabilityUnknown {
+			t.Errorf("%s = %q without operator attestation, want unknown", name, got)
+		}
+	}
+	if _, err := resolveStorageBackend(
+		"", "RELEASE.2099-01-01T00-00-00Z",
+		s3class.Parameters{Implementation: s3class.ImplementationMinIO},
+		&definition.StorageBackendAttestations{Recovery: true},
+	); err == nil {
+		t.Fatal("future release accepted operator attestation")
+	}
+}
+
 func TestStorageCredentialCapabilities(t *testing.T) {
 	t.Parallel()
 
@@ -407,7 +534,6 @@ func TestStartupSQLUsesMountedSecretFiles(t *testing.T) {
 	attach := "ATTACH 'ducklake:postgres:' AS lake (DATA_PATH 's3://backups/team/')"
 	sql := buildStartupSQL(&desiredLake{}, attach)
 	for _, expected := range []string{
-		"INSTALL ducklake",
 		"LOAD ducklake",
 		"SET VARIABLE catalog_password =",
 		"/var/run/plugin-duckdb/connection/catalogPassword",
@@ -419,6 +545,9 @@ func TestStartupSQLUsesMountedSecretFiles(t *testing.T) {
 		if !strings.Contains(sql, expected) {
 			t.Fatalf("startup SQL does not contain %q:\n%s", expected, sql)
 		}
+		if strings.Contains(sql, "INSTALL ") {
+			t.Fatalf("startup SQL attempts a runtime extension install:\n%s", sql)
+		}
 	}
 	for _, secret := range []string{"catalog-password-value", "storage-secret-value"} {
 		if strings.Contains(sql, secret) {
@@ -427,6 +556,24 @@ func TestStartupSQLUsesMountedSecretFiles(t *testing.T) {
 	}
 	if strings.Contains(sql, "SECRET (SELECT") || strings.Contains(sql, "PASSWORD (SELECT") {
 		t.Fatal("startup SQL places subqueries in DuckDB Secret parameters")
+	}
+}
+
+func TestStartupSQLUsesCertifiedStorageCA(t *testing.T) {
+	t.Parallel()
+
+	desired := &desiredLake{storageCABundle: []byte("certified CA")}
+	sql := buildStartupSQL(
+		desired,
+		"ATTACH 'ducklake:postgres:' AS lake (DATA_PATH 's3://backups/team/')",
+	)
+	for _, expected := range []string{
+		"SET ca_cert_file = '/var/run/plugin-duckdb/connection/storageCABundle'",
+		"SET enable_server_cert_verification = true",
+	} {
+		if !strings.Contains(sql, expected) {
+			t.Fatalf("startup SQL does not contain %q:\n%s", expected, sql)
+		}
 	}
 }
 
@@ -467,6 +614,16 @@ func TestInitializationRevisionSeparatesImmutableJobInputs(t *testing.T) {
 	credentialRotation.storageSecretKey = "rotated"
 	if got := initializationJobName("test-instance", &credentialRotation); got != baseName {
 		t.Fatalf("credential rotation changed Job revision: got %q, want %q", got, baseName)
+	}
+	tlsRotation := base
+	tlsRotation.storageCABundle = []byte("rotated CA")
+	if got := initializationJobName("test-instance", &tlsRotation); got == baseName {
+		t.Fatal("TLS CA rotation did not change initialization Job revision")
+	}
+	endpointRotation := base
+	endpointRotation.storageEndpoint = "new-minio:9000"
+	if got := initializationJobName("test-instance", &endpointRotation); got == baseName {
+		t.Fatal("storage endpoint rotation did not change initialization Job revision")
 	}
 	if len(baseName) > 63 {
 		t.Fatalf("initialization Job name exceeds DNS label limit: %q", baseName)
@@ -518,7 +675,8 @@ func TestReferenceIndexMapsOnlyAffectedInstances(t *testing.T) {
 	if err := warehouseContext.DecodeParameters(&warehouseParams); err != nil {
 		t.Fatal(err)
 	}
-	p.references.rememberParameters(analyticsContext, &analyticsParams, "lake-a-credentials")
+	p.references.rememberParameters(
+		analyticsContext, &analyticsParams, "lake-a-credentials", "lake-a-ca")
 	p.references.rememberParameters(warehouseContext, &warehouseParams, "lake-b-credentials")
 
 	assertRequests := func(requests []controllerRequest, want ...string) {
@@ -550,6 +708,9 @@ func TestReferenceIndexMapsOnlyAffectedInstances(t *testing.T) {
 	}), "warehouse")
 	assertRequests(p.enqueueReferencedSecret(t.Context(), &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "lake-a-credentials", Namespace: "team-a"},
+	}), "analytics")
+	assertRequests(p.enqueueReferencedSecret(t.Context(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "lake-a-ca", Namespace: "team-a"},
 	}), "analytics")
 	assertRequests(p.enqueueReferencedStorage(t.Context(), &backupv1alpha1.BackupStorage{
 		ObjectMeta: metav1.ObjectMeta{Name: "unrelated", Namespace: "team-a"},

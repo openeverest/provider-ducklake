@@ -48,7 +48,7 @@ spec:
             - region
           type: object
       tls:
-        customCA: None
+        customCA: Supported
         insecureSkipVerify: None
   description: |
     Coordinates DuckLake catalog recovery with retained Parquet objects. Catalog

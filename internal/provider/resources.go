@@ -16,33 +16,39 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/openeverest/provider-ducklake/definition"
 	"github.com/openeverest/provider-ducklake/internal/common"
 )
 
 type desiredLake struct {
-	parameters         definition.Parameters
-	cluster            string
-	database           string
-	role               string
-	metadataSchema     string
-	prefix             string
-	dataPath           string
-	image              string
-	ducklakeVersion    string
-	storageEndpoint    string
-	storageRegion      string
-	storageAccessKey   string
-	storageSecretKey   string
-	storageSecretRef   string
-	storageBucket      string
-	storageSSL         bool
-	storagePathStyle   bool
-	storageBackend     storageCapabilities
-	credentialClass    storageCredentialClass
-	credentialSource   storageCredentialSource
-	credentialRevision string
+	instanceName          string
+	parameters            definition.Parameters
+	cluster               string
+	database              string
+	role                  string
+	metadataSchema        string
+	prefix                string
+	dataPath              string
+	image                 string
+	ducklakeVersion       string
+	storageEndpoint       string
+	storageRegion         string
+	storageAccessKey      string
+	storageSecretKey      string
+	storageSecretRef      string
+	storageBucket         string
+	storageSSL            bool
+	storagePathStyle      bool
+	storageBackendVersion string
+	storageCABundle       []byte
+	storageCASecretRef    string
+	storageTLSMode        string
+	storageBackend        storageCapabilities
+	credentialClass       storageCredentialClass
+	credentialSource      storageCredentialSource
+	credentialRevision    string
 }
 
 func resolveDesired(c *controller.Context) (*desiredLake, error) {
@@ -62,6 +68,17 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 			return nil, fmt.Errorf(
 				"recovery requires BackupStorage %q used by the source lakehouse, got %q",
 				recovery.StorageName, params.Storage.Name)
+		}
+		if recovery.StorageBackendVersion != "" &&
+			params.Storage.BackendVersion != recovery.StorageBackendVersion {
+			return nil, fmt.Errorf(
+				"recovery requires storage backend version %q, got %q",
+				recovery.StorageBackendVersion, params.Storage.BackendVersion)
+		}
+		if !sameStorageAttestations(
+			recovery.StorageAttestations, params.Storage.Attestations) {
+			return nil, fmt.Errorf(
+				"recovery requires the source storage backend attestations")
 		}
 		if params.Catalog.Database != "" &&
 			params.Catalog.Database != recovery.Database {
@@ -136,7 +153,9 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 	if recovery != nil {
 		objectPrefix = recovery.Prefix
 	}
-	backend, err := resolveStorageBackend(params.Storage.Backend, s3)
+	backend, err := resolveStorageBackend(
+		params.Storage.Backend, params.Storage.BackendVersion, s3,
+		params.Storage.Attestations)
 	if err != nil {
 		return nil, fmt.Errorf("validate BackupStorage %q backend: %w", params.Storage.Name, err)
 	}
@@ -149,6 +168,16 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 		return nil, fmt.Errorf("validate BackupStorage %q credentials: %w", params.Storage.Name, err)
 	}
 	credentialSource := storageCredentialSourceBackupStorage
+	storageTLS, err := c.BackupStorageTLS(storage, controller.TLSSupport{CustomCA: true})
+	if err != nil {
+		return nil, fmt.Errorf("validate BackupStorage %q TLS: %w", params.Storage.Name, err)
+	}
+	storageTLSMode := "system"
+	storageCASecretRef := ""
+	if len(storageTLS.CA) != 0 {
+		storageTLSMode = "custom-ca"
+		storageCASecretRef = storageTLS.CASecretKeyRef.Name
+	}
 	storageAccessKey := credentials.AccessKeyID
 	storageSecretKey := credentials.SecretAccessKey
 	storageSecretRef := storage.Spec.Authentication.CredentialsSecretRef.Name
@@ -212,27 +241,32 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 	}
 
 	return &desiredLake{
-		parameters:         params,
-		cluster:            cluster,
-		database:           database,
-		role:               role,
-		metadataSchema:     metadataSchema,
-		prefix:             objectPrefix,
-		dataPath:           fmt.Sprintf("s3://%s/%s/", storage.Spec.Location.ObjectStore.Bucket, objectPrefix),
-		image:              image,
-		ducklakeVersion:    component.Version,
-		storageEndpoint:    duckdbEndpoint(endpoint),
-		storageRegion:      s3.Region,
-		storageAccessKey:   storageAccessKey,
-		storageSecretKey:   storageSecretKey,
-		storageSecretRef:   storageSecretRef,
-		storageBucket:      storage.Spec.Location.ObjectStore.Bucket,
-		storageSSL:         endpoint.Secure,
-		storagePathStyle:   s3.ForcePathStyle,
-		storageBackend:     backend,
-		credentialClass:    credentialClass,
-		credentialSource:   credentialSource,
-		credentialRevision: credentialRevision,
+		instanceName:          c.Name(),
+		parameters:            params,
+		cluster:               cluster,
+		database:              database,
+		role:                  role,
+		metadataSchema:        metadataSchema,
+		prefix:                objectPrefix,
+		dataPath:              fmt.Sprintf("s3://%s/%s/", storage.Spec.Location.ObjectStore.Bucket, objectPrefix),
+		image:                 image,
+		ducklakeVersion:       component.Version,
+		storageEndpoint:       duckdbEndpoint(endpoint),
+		storageRegion:         s3.Region,
+		storageAccessKey:      storageAccessKey,
+		storageSecretKey:      storageSecretKey,
+		storageSecretRef:      storageSecretRef,
+		storageBucket:         storage.Spec.Location.ObjectStore.Bucket,
+		storageSSL:            endpoint.Secure,
+		storagePathStyle:      s3.ForcePathStyle,
+		storageBackendVersion: params.Storage.BackendVersion,
+		storageCABundle:       storageTLS.CA,
+		storageCASecretRef:    storageCASecretRef,
+		storageTLSMode:        storageTLSMode,
+		storageBackend:        backend,
+		credentialClass:       credentialClass,
+		credentialSource:      credentialSource,
+		credentialRevision:    credentialRevision,
 	}, nil
 }
 
@@ -368,16 +402,30 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 		"storageUseSSL":          []byte(fmt.Sprint(desired.storageSSL)),
 		"storagePathStyle":       []byte(fmt.Sprint(desired.storagePathStyle)),
 		"storageBackend":         []byte(desired.storageBackend.Name),
+		"storageBackendVersion":  []byte(desired.storageBackendVersion),
 		"storageBasicOperations": []byte(desired.storageBackend.BasicOperations.String()),
+		"storageTLSPathStyle":    []byte(desired.storageBackend.TLSPathStyle.String()),
 		"storagePrefixIsolation": []byte(desired.storageBackend.PrefixIsolation.String()),
+		"storageConcurrentIO":    []byte(desired.storageBackend.ConcurrentIO.String()),
 		"storageVersioning":      []byte(desired.storageBackend.Versioning.String()),
 		"storageDeleteMarkers":   []byte(desired.storageBackend.DeleteMarkers.String()),
 		"storageScopedCredentials": []byte(
 			desired.storageBackend.ScopedCredentials.String()),
+		"storageLifecycleRules":   []byte(desired.storageBackend.LifecycleRules.String()),
 		"storageCredentialClass":  []byte(desired.credentialClass),
 		"storageCredentialSource": []byte(desired.credentialSource),
+		"storageTLSMode":          []byte(desired.storageTLSMode),
 		"storageRecovery":         []byte(desired.storageBackend.Recovery.String()),
 		"duckdbVersion":           []byte(desired.ducklakeVersion),
+	}
+	if len(desired.storageCABundle) != 0 {
+		data["storageCABundle"] = desired.storageCABundle
+	}
+	if attestations := desired.parameters.Storage.Attestations; attestations != nil {
+		data["storageAttestationVersioning"] = []byte(fmt.Sprint(attestations.Versioning))
+		data["storageAttestationDeleteMarkers"] = []byte(fmt.Sprint(attestations.DeleteMarkers))
+		data["storageAttestationRecovery"] = []byte(fmt.Sprint(attestations.Recovery))
+		data["storageAttestationLifecycleRulesSafe"] = []byte(fmt.Sprint(attestations.LifecycleRulesSafe))
 	}
 
 	secret := &corev1.Secret{
@@ -391,7 +439,7 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 	return nil
 }
 
-func buildStartupSQL(_ *desiredLake, attachSpec string) string {
+func buildStartupSQL(desired *desiredLake, attachSpec string) string {
 	secretVariable := func(variable, key string) string {
 		return fmt.Sprintf(
 			"SET VARIABLE %s = (SELECT trim(content) FROM read_text('/var/run/plugin-duckdb/connection/%s'));",
@@ -400,12 +448,16 @@ func buildStartupSQL(_ *desiredLake, attachSpec string) string {
 	secretValue := func(variable string) string {
 		return fmt.Sprintf("getvariable('%s')", variable)
 	}
-	return fmt.Sprintf(`INSTALL httpfs;
-INSTALL postgres;
-INSTALL ducklake;
-LOAD httpfs;
+	caSQL := ""
+	if len(desired.storageCABundle) != 0 {
+		caSQL = `SET ca_cert_file = '/var/run/plugin-duckdb/connection/storageCABundle';
+SET enable_server_cert_verification = true;
+`
+	}
+	return fmt.Sprintf(`LOAD httpfs;
 LOAD postgres;
 LOAD ducklake;
+%s
 %s
 %s
 %s
@@ -446,6 +498,7 @@ CREATE SECRET storage_secret (
 		secretVariable("storage_endpoint", "storageEndpoint"),
 		secretVariable("storage_path_style", "storagePathStyle"),
 		secretVariable("storage_use_ssl", "storageUseSSL"),
+		caSQL,
 		secretValue("catalog_host"),
 		secretValue("catalog_port"),
 		secretValue("catalog_database"),
@@ -465,17 +518,26 @@ func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
 	secretName := runtimeSecretName(c.Name())
 	backoff := int32(3)
 	revision := initializationRevision(desired)
+	labels := operationLabels(c.Name(), operationInventory, inventoryRevision(desired))
 	job := &batchv1.Job{
 		ObjectMeta: c.ObjectMeta(initializationJobName(c.Name(), desired)),
 		Spec: batchv1.JobSpec{
 			BackoffLimit: &backoff,
 			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
 				Spec: corev1.PodSpec{
 					RestartPolicy: corev1.RestartPolicyNever,
 					Containers: []corev1.Container{{
 						Name:    "initialize",
 						Image:   desired.image,
-						Command: []string{"duckdb", "-bail", "-c", initializationSQL},
+						Command: []string{"/bin/sh"},
+						Args: []string{
+							"-ec",
+							operationRunnerScript,
+							"duckdb-initialize",
+							initializationSQLFor(desired),
+						},
+						TerminationMessagePolicy: corev1.TerminationMessageReadFile,
 						Env: envFromSecret(secretName,
 							"CATALOG_HOST:catalogHost",
 							"CATALOG_PORT:catalogPort",
@@ -506,48 +568,52 @@ func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
 			},
 		},
 	}
-	if job.Labels == nil {
-		job.Labels = make(map[string]string)
-	}
+	addStorageCABundleToPod(
+		&job.Spec.Template.Spec, secretName, desired.storageCABundle)
+	job.Labels = labels
 	job.Labels["ducklake.openeverest.io/initialization"] = "true"
-	job.Labels["ducklake.openeverest.io/revision"] = revision
+	job.Labels["ducklake.openeverest.io/initialization-revision"] = revision
 	if err := c.Apply(job); err != nil {
 		return fmt.Errorf("apply initialization job: %w", err)
 	}
 	return nil
 }
 
-const initializationSQL = `
-INSTALL httpfs;
-INSTALL postgres;
-INSTALL ducklake;
-LOAD httpfs;
-LOAD postgres;
-LOAD ducklake;
-CREATE SECRET catalog_secret (
-  TYPE postgres,
-  HOST getenv('CATALOG_HOST'),
-  PORT (getenv('CATALOG_PORT'))::INTEGER,
-  DATABASE getenv('CATALOG_DATABASE'),
-  USER getenv('CATALOG_USERNAME'),
-  PASSWORD getenv('CATALOG_PASSWORD')
-);
-CREATE SECRET storage_secret (
-  TYPE s3,
-  KEY_ID getenv('S3_ACCESS_KEY_ID'),
-  SECRET getenv('S3_SECRET_ACCESS_KEY'),
-  REGION getenv('S3_REGION'),
-  ENDPOINT getenv('S3_ENDPOINT'),
-  URL_STYLE CASE WHEN (getenv('S3_PATH_STYLE'))::BOOLEAN THEN 'path' ELSE 'vhost' END,
-  USE_SSL (getenv('S3_USE_SSL'))::BOOLEAN
-);
-ATTACH 'ducklake:postgres:' AS lake (
-  DATA_PATH getenv('DATA_PATH'),
-  META_SECRET 'catalog_secret',
-  METADATA_SCHEMA getenv('METADATA_SCHEMA'),
-  DATA_INLINING_ROW_LIMIT 0
-);
-SELECT count(*) AS snapshots FROM ducklake_snapshots('lake');`
+const initializationSQL = operationAttachSQL + initializationInventorySQL
+
+func initializationSQLFor(desired *desiredLake) string {
+	return operationAttachSQLFor(desired) + initializationInventorySQL
+}
+
+const initializationInventorySQL = `
+CREATE TEMP TABLE operation_table_inventory AS
+SELECT
+  count(*)::BIGINT AS tables,
+  coalesce(sum(file_count), 0)::BIGINT AS data_files,
+  coalesce(sum(delete_file_count), 0)::BIGINT AS delete_files,
+  coalesce(sum(file_size_bytes), 0)::BIGINT AS data_bytes,
+  coalesce(sum(delete_file_size_bytes), 0)::BIGINT AS delete_bytes
+FROM ducklake_table_info('lake');
+CREATE TEMP TABLE operation_snapshot_inventory AS
+SELECT
+  count(*)::BIGINT AS snapshots,
+  strftime(max(snapshot_time) AT TIME ZONE 'UTC', '%Y-%m-%dT%H:%M:%SZ') AS last_write
+FROM ducklake_snapshots('lake');
+CREATE TEMP TABLE operation_storage_probe AS
+SELECT file FROM glob(getenv('DATA_PATH') || '**/*.parquet') LIMIT 1;
+SELECT to_json(struct_pack(
+  kind := 'inventory',
+  observedAt := strftime(now() AT TIME ZONE 'UTC', '%Y-%m-%dT%H:%M:%SZ'),
+  tables := (SELECT tables FROM operation_table_inventory),
+  snapshots := (SELECT snapshots FROM operation_snapshot_inventory),
+  dataFiles := (SELECT data_files FROM operation_table_inventory),
+  deleteFiles := (SELECT delete_files FROM operation_table_inventory),
+  dataBytes := (SELECT data_bytes FROM operation_table_inventory),
+  deleteBytes := (SELECT delete_bytes FROM operation_table_inventory),
+  lastWrite := (SELECT last_write FROM operation_snapshot_inventory),
+  catalogReachable := true,
+  storageReachable := true
+))::VARCHAR;`
 
 func connectionDetails(c *controller.Context) (controller.ConnectionDetails, error) {
 	secret := &corev1.Secret{}
@@ -654,7 +720,14 @@ func initializationRevision(desired *desiredLake) string {
 		desired.role,
 		desired.metadataSchema,
 		desired.dataPath,
+		desired.storageEndpoint,
+		desired.storageRegion,
+		fmt.Sprint(desired.storageSSL),
+		fmt.Sprint(desired.storagePathStyle),
+		desired.storageBackendVersion,
+		string(desired.storageCABundle),
 		initializationSQL,
+		operationRunnerScript,
 		connectionContractVersion,
 	}, "\x00")))
 	return hex.EncodeToString(sum[:6])

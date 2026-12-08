@@ -1,0 +1,62 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-basic-lifecycle
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: duckdb
+          image: provider-ducklake-test-duckdb:1.5.6
+          command: [sh, -ec]
+          args:
+            - |
+              duckdb -bail -c "
+                LOAD httpfs;
+                SET ca_cert_file = '/cert/ca.pem';
+                SET enable_server_cert_verification = true;
+                CREATE SECRET storage_secret (
+                  TYPE s3,
+                  KEY_ID getenv('S3_ACCESS_KEY_ID'),
+                  SECRET getenv('S3_SECRET_ACCESS_KEY'),
+                  REGION 'us-east-1',
+                  ENDPOINT 'minio:9000',
+                  URL_STYLE 'path',
+                  USE_SSL true
+                );
+                COPY (SELECT 17::BIGINT AS lake_value)
+                  TO 's3://backups/provider-conformance/lake-a/data.parquet' (FORMAT PARQUET);
+                COPY (SELECT 29::BIGINT AS lake_value)
+                  TO 's3://backups/provider-conformance/lake-b/data.parquet' (FORMAT PARQUET);
+                SELECT CASE
+                  WHEN min(lake_value) = 17 AND max(lake_value) = 17 THEN 1
+                  ELSE error('TLS path-style read failed')
+                END
+                FROM read_parquet('s3://backups/provider-conformance/lake-a/data.parquet');
+              "
+          env:
+            - name: SSL_CERT_FILE
+              value: /cert/ca.pem
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: minio-admin
+                  key: AWS_ACCESS_KEY_ID
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: minio-admin
+                  key: AWS_SECRET_ACCESS_KEY
+          volumeMounts:
+            - name: ca
+              mountPath: /cert
+              readOnly: true
+      volumes:
+        - name: ca
+          secret:
+            secretName: minio-tls
+            items:
+              - key: tls.crt
+                path: ca.pem

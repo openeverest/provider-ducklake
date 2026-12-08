@@ -6,7 +6,7 @@ spec:
       defaultVersion: 1.5.6
       kind: lakehouse
       versions:
-        - image: duckdb/duckdb:1.5.6
+        - image: ghcr.io/openeverest/provider-ducklake-duckdb:1.5.6-v1
           version: 1.5.6
   components:
     lakehouse:
@@ -45,6 +45,65 @@ spec:
             MetadataSchema optionally overrides the generated PostgreSQL schema used
             for this lakehouse. It cannot be changed after creation.
           type: string
+        operations:
+          description: |-
+            Operations controls bounded inventory collection and opt-in maintenance.
+            These operations run in dedicated Jobs and are never executed in the
+            provider reconciliation process.
+          properties:
+            inventory:
+              description: Inventory controls the periodic, metadata-only inventory snapshot.
+              properties:
+                maxAgeSeconds:
+                  description: |-
+                    MaxAgeSeconds marks inventory stale after this many seconds. The default
+                    is 7200 seconds (two hours).
+                  format: int64
+                  type: integer
+                schedule:
+                  description: |-
+                    Schedule is a Kubernetes CronJob schedule for refreshing inventory.
+                    The default is every 30 minutes.
+                  type: string
+              type: object
+            maintenance:
+              description: |-
+                Maintenance configures snapshot expiry, compaction, and orphan cleanup.
+                Maintenance is disabled unless Mode is report or destructive.
+              properties:
+                cleanupOrphans:
+                  description: CleanupOrphans uses DuckLake's old-file cleanup function.
+                  type: boolean
+                compact:
+                  description: Compact merges adjacent DuckLake data files.
+                  type: boolean
+                expireSnapshots:
+                  description: |-
+                    ExpireSnapshots expires catalog snapshots older than RetentionSeconds,
+                    bounded by the reported recovery window.
+                  type: boolean
+                mode:
+                  description: |-
+                    Mode is disabled, report, or destructive. Report is dry-run/read-only;
+                    destructive is permitted only after a compatible report has succeeded.
+                  type: string
+                orphanGraceSeconds:
+                  description: |-
+                    OrphanGraceSeconds protects files from cleanup for this long. The
+                    default is 7 days. Reported recovery PITR can impose a stricter floor.
+                  format: int64
+                  type: integer
+                retentionSeconds:
+                  description: |-
+                    RetentionSeconds is the desired snapshot age floor. The default is 30
+                    days. Reported recovery PITR can impose an older effective floor.
+                  format: int64
+                  type: integer
+                schedule:
+                  description: Schedule is a Kubernetes CronJob schedule. The default is daily at 03:00.
+                  type: string
+              type: object
+          type: object
         prefix:
           description: |-
             Prefix overrides the path below the storage location. When omitted, the
@@ -53,16 +112,47 @@ spec:
         retainData:
           description: |-
             RetainData makes cleanup retain the CNPG catalog database and role.
-            Object data is always retained in this first version.
+            Object data is retained unless recovery-safe maintenance is explicitly
+            enabled.
           type: boolean
         storage:
           description: Storage identifies the BackupStorage that stores DuckLake Parquet files.
           properties:
+            attestations:
+              description: |-
+                Attestations records operator-owned facts about the configured bucket.
+                The provider persists and publishes these statements but cannot audit the
+                underlying control plane that supplied them.
+              properties:
+                deleteMarkers:
+                  description: |-
+                    DeleteMarkers attests that normal deletes produce S3 delete markers and
+                    that removing the marker exposes the latest retained version.
+                  type: boolean
+                lifecycleRulesSafe:
+                  description: |-
+                    LifecycleRulesSafe attests that external lifecycle, transition, and
+                    expiration rules cannot remove or hide retained recovery objects.
+                  type: boolean
+                recovery:
+                  description: |-
+                    Recovery attests that every object referenced by the catalog recovery
+                    window is retained under the provider's unchanged prefix policy.
+                  type: boolean
+                versioning:
+                  description: Versioning attests that object versioning is enabled for the bucket.
+                  type: boolean
+              type: object
             backend:
               description: |-
                 Backend identifies the concrete S3-compatible implementation when the
                 BackupStorage class reports implementation=other. It must not contradict
                 a concrete implementation reported by the BackupStorage.
+              type: string
+            backendVersion:
+              description: |-
+                BackendVersion declares the exact S3 server release certified by this
+                provider. Arbitrary future MinIO releases are not certified implicitly.
               type: string
             credentialClass:
               description: |-
@@ -133,7 +223,7 @@ spec:
             retainData:
               fieldParams:
                 defaultValue: false
-                helperText: Keep the catalog database and role when the lakehouse Instance is deleted. Object data is always retained.
+                helperText: Keep the catalog database and role when the lakehouse Instance is deleted. Object data is retained unless recovery-safe maintenance is enabled.
                 label: Retain catalog data
               path: spec.parameters.retainData
               uiType: toggle

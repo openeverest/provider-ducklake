@@ -49,6 +49,11 @@ func New() *Provider {
 			controller.WatchOwned(&cnpgv1.Database{}),
 			controller.WatchOwned(&corev1.Secret{}),
 			controller.WatchOwned(&batchv1.Job{}),
+			controller.WatchOwned(&batchv1.CronJob{}),
+			controller.WatchExternal(
+				&corev1.Pod{},
+				handler.EnqueueRequestsFromMapFunc(p.enqueueOperation),
+			),
 			controller.WatchExternal(
 				&cnpgv1.Cluster{},
 				handler.EnqueueRequestsFromMapFunc(p.enqueueReferencedCluster),
@@ -111,7 +116,14 @@ func (p *Provider) Sync(c *controller.Context) error {
 	if err := applyRuntimeSecret(c, desired); err != nil {
 		return err
 	}
-	return applyInitializationJob(c, desired)
+	if err := applyInitializationJob(c, desired); err != nil {
+		return err
+	}
+	if err := applyInventoryCronJob(c, desired); err != nil {
+		return err
+	}
+	_, err = applyMaintenanceCronJob(c, desired)
+	return err
 }
 
 // Status reports readiness from the initialization Job and publishes the
@@ -166,6 +178,20 @@ func (p *Provider) Status(c *controller.Context) (controller.Status, error) {
 			for key, value := range recovery {
 				details.AdditionalProperties[key] = value
 			}
+			inventory, err := inventoryStatusDetails(c, desired)
+			if err != nil {
+				return controller.Status{}, err
+			}
+			for key, value := range inventory {
+				details.AdditionalProperties[key] = value
+			}
+			maintenance, err := maintenanceStatusDetails(c, desired)
+			if err != nil {
+				return controller.Status{}, err
+			}
+			for key, value := range maintenance {
+				details.AdditionalProperties[key] = value
+			}
 			observeInstance(c, desired, true, verifiedAt.Unix())
 			return controller.ReadyWithConnectionDetails(details).WithAvailable(controller.Available), nil
 		}
@@ -200,4 +226,17 @@ func (p *Provider) enqueueReferencedCatalogInstance(
 	obj client.Object,
 ) []reconcile.Request {
 	return p.references.requestsForCatalogInstance(objectKey(obj))
+}
+
+func (p *Provider) enqueueOperation(
+	_ context.Context,
+	obj client.Object,
+) []reconcile.Request {
+	name := obj.GetLabels()[operationLabelInstance]
+	if name == "" {
+		return nil
+	}
+	return []reconcile.Request{{
+		NamespacedName: client.ObjectKey{Namespace: obj.GetNamespace(), Name: name},
+	}}
 }

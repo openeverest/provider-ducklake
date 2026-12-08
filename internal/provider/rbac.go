@@ -10,6 +10,9 @@ package provider
 // +kubebuilder:rbac:groups=core.openeverest.io,resources=instances/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=core.openeverest.io,resources=instances/finalizers,verbs=update
 // +kubebuilder:rbac:groups=core.openeverest.io,resources=providers,verbs=get;list;watch
+// +kubebuilder:rbac:groups=core.openeverest.io,resources=providers/status,verbs=get;patch
+// The provider runtime verifies the installed core compatibility contract at startup.
+// +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;list;watch
 // +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 // The runtime records validation warnings as events.k8s.io Events.
@@ -38,8 +41,10 @@ package provider
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=databases;databaseroles,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=databases/status;databaseroles/status;clusters,verbs=get;list;watch
 
-// DuckLake initialization jobs and owned Secrets.
-// +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;update;patch;delete
+// DuckLake initialization/operation Jobs and periodic operation contracts.
+// +kubebuilder:rbac:groups=batch,resources=jobs;cronjobs,verbs=get;list;watch;create;update;patch;delete
+// Operation reports are bounded Job Pod termination messages.
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 
 // Existing BackupStorage and credentials are read-only provider inputs.
 // +kubebuilder:rbac:groups=backup.openeverest.io,resources=backupstorages,verbs=get;list;watch

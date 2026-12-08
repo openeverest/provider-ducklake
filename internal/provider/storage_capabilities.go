@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	s3class "github.com/openeverest/openeverest/v2/backupstorageclasses/s3"
+	"github.com/openeverest/provider-ducklake/definition"
 )
 
 type capability string
@@ -21,10 +22,13 @@ func (c capability) String() string {
 type storageCapabilities struct {
 	Name              string
 	BasicOperations   capability
+	TLSPathStyle      capability
 	PrefixIsolation   capability
+	ConcurrentIO      capability
 	Versioning        capability
 	DeleteMarkers     capability
 	ScopedCredentials capability
+	LifecycleRules    capability
 	Recovery          capability
 }
 
@@ -41,60 +45,99 @@ var storageSupportMatrix = map[string]storageCapabilities{
 	backendAWS: {
 		Name:              backendAWS,
 		BasicOperations:   capabilityUnknown,
+		TLSPathStyle:      capabilityUnknown,
 		PrefixIsolation:   capabilityUnknown,
+		ConcurrentIO:      capabilityUnknown,
 		Versioning:        capabilityUnknown,
 		DeleteMarkers:     capabilityUnknown,
 		ScopedCredentials: capabilityUnknown,
+		LifecycleRules:    capabilityUnknown,
 		Recovery:          capabilityUnknown,
 	},
 	backendMinIO: {
 		Name:              backendMinIO,
 		BasicOperations:   capabilityUnknown,
+		TLSPathStyle:      capabilityUnknown,
 		PrefixIsolation:   capabilityUnknown,
+		ConcurrentIO:      capabilityUnknown,
 		Versioning:        capabilityUnknown,
 		DeleteMarkers:     capabilityUnknown,
 		ScopedCredentials: capabilityUnknown,
+		LifecycleRules:    capabilityUnknown,
 		Recovery:          capabilityUnknown,
 	},
 	backendCeph: {
 		Name:              backendCeph,
 		BasicOperations:   capabilityUnknown,
+		TLSPathStyle:      capabilityUnknown,
 		PrefixIsolation:   capabilityUnknown,
+		ConcurrentIO:      capabilityUnknown,
 		Versioning:        capabilityUnknown,
 		DeleteMarkers:     capabilityUnknown,
 		ScopedCredentials: capabilityUnknown,
+		LifecycleRules:    capabilityUnknown,
 		Recovery:          capabilityUnknown,
 	},
 	backendGCS: {
 		Name:              backendGCS,
 		BasicOperations:   capabilityUnknown,
+		TLSPathStyle:      capabilityUnknown,
 		PrefixIsolation:   capabilityUnknown,
+		ConcurrentIO:      capabilityUnknown,
 		Versioning:        capabilityUnknown,
 		DeleteMarkers:     capabilityUnknown,
 		ScopedCredentials: capabilityUnknown,
+		LifecycleRules:    capabilityUnknown,
 		Recovery:          capabilityUnknown,
 	},
 	backendSeaweedFS: {
 		Name:              backendSeaweedFS,
 		BasicOperations:   capabilityVerified,
+		TLSPathStyle:      capabilityUnknown,
 		PrefixIsolation:   capabilityVerified,
+		ConcurrentIO:      capabilityVerified,
 		Versioning:        capabilityUnknown,
 		DeleteMarkers:     capabilityUnknown,
 		ScopedCredentials: capabilityVerified,
+		LifecycleRules:    capabilityUnknown,
 		Recovery:          capabilityVerified,
 	},
 	backendOther: {
 		Name:              backendOther,
 		BasicOperations:   capabilityUnknown,
+		TLSPathStyle:      capabilityUnknown,
 		PrefixIsolation:   capabilityUnknown,
+		ConcurrentIO:      capabilityUnknown,
 		Versioning:        capabilityUnknown,
 		DeleteMarkers:     capabilityUnknown,
 		ScopedCredentials: capabilityUnknown,
+		LifecycleRules:    capabilityUnknown,
 		Recovery:          capabilityUnknown,
 	},
 }
 
-func resolveStorageBackend(explicit string, parameters s3class.Parameters) (storageCapabilities, error) {
+const (
+	minIOCertifiedRelease = "RELEASE.2025-04-22T22-12-26Z"
+)
+
+var certifiedMinIOCapabilities = storageCapabilities{
+	Name:              backendMinIO,
+	BasicOperations:   capabilityVerified,
+	TLSPathStyle:      capabilityVerified,
+	PrefixIsolation:   capabilityVerified,
+	ConcurrentIO:      capabilityVerified,
+	ScopedCredentials: capabilityVerified,
+	Versioning:        capabilityUnknown,
+	DeleteMarkers:     capabilityUnknown,
+	LifecycleRules:    capabilityUnknown,
+	Recovery:          capabilityUnknown,
+}
+
+func resolveStorageBackend(
+	explicit, version string,
+	parameters s3class.Parameters,
+	attestations *definition.StorageBackendAttestations,
+) (storageCapabilities, error) {
 	implementation := string(parameters.EffectiveImplementation())
 	backend := implementation
 	if explicit != "" {
@@ -111,6 +154,34 @@ func resolveStorageBackend(explicit string, parameters s3class.Parameters) (stor
 	if implementation == backendOther && backend != backendSeaweedFS && backend != backendOther {
 		return storageCapabilities{}, fmt.Errorf(
 			"backend %q conflicts with generic BackupStorage implementation %q", backend, implementation)
+	}
+	if backend != backendMinIO && version != "" {
+		return storageCapabilities{},
+			fmt.Errorf("backendVersion is only valid for backend %q", backendMinIO)
+	}
+	if backend == backendMinIO && version != "" {
+		if version == minIOCertifiedRelease {
+			capabilities = certifiedMinIOCapabilities
+		}
+	}
+	if attestations != nil {
+		if backend != backendMinIO || version != minIOCertifiedRelease {
+			return storageCapabilities{},
+				fmt.Errorf("backend attestations require certified MinIO release %q",
+					minIOCertifiedRelease)
+		}
+		if attestations.Versioning {
+			capabilities.Versioning = capabilityVerified
+		}
+		if attestations.DeleteMarkers {
+			capabilities.DeleteMarkers = capabilityVerified
+		}
+		if attestations.Recovery {
+			capabilities.Recovery = capabilityVerified
+		}
+		if attestations.LifecycleRulesSafe {
+			capabilities.LifecycleRules = capabilityVerified
+		}
 	}
 	return capabilities, nil
 }

@@ -1,0 +1,29 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-lifecycle-safety
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: mc
+          image: provider-ducklake-test-mc:RELEASE.2025-02-08T19-14-21Z
+          command: [sh, -ec]
+          args:
+            - |
+              mc alias set test https://minio:9000 minioadmin minioadmin --insecure
+              ! mc ilm rule ls --json test/backups | grep -q '"ruleID"'
+              mc version info test/backups --json | grep '"status":"success"'
+          volumeMounts:
+            - name: minio-ca
+              mountPath: /root/.mc/certs/CAs
+              readOnly: true
+      volumes:
+        - name: minio-ca
+          secret:
+            secretName: minio-tls
+            items:
+              - key: tls.crt
+                path: minio.crt

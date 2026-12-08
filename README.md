@@ -31,8 +31,9 @@ For every lakehouse `Instance`, the provider creates:
   canonical `ATTACH` details.
 
 Catalog resources can be retained or deleted through `retainData`. Object data
-is always retained in this version: garbage collection is unsafe without a
-coordinated catalog/object recovery policy.
+is retained by default. Destructive snapshot expiry, compaction, and orphan
+cleanup are available only through the opt-in asynchronous maintenance
+contract below.
 
 Query workers are not created. This keeps a lakehouse valid without active
 compute and allows one or many query/ETL plugins to attach independently.
@@ -42,6 +43,9 @@ compute and allows one or many query/ETL plugins to attach independently.
 - OpenEverest core.
 - CloudNativePG 1.30+ with `Database` and `DatabaseRole` CRDs.
 - An S3-compatible `BackupStorage` using AccessKey authentication.
+- For MinIO certification, the exact pinned MinIO server release
+  `RELEASE.2025-04-22T22-12-26Z`. The conformance image uses the `-cpuv1`
+  variant. Other releases are not certified implicitly.
 - A PostgreSQL catalog OpenEverest `Instance` with backup enabled when using
   provider-managed recovery. Direct CNPG `catalog.cluster` references support
   normal use but cannot publish or coordinate catalog backups.
@@ -104,7 +108,69 @@ unknown or unverified backends fail reconciliation rather than claiming that
 their policy is isolated. The provider does not silently infer that a referenced
 policy is correct: credential issuance and policy audit remain the responsibility
 of the storage control plane. Currently SeaweedFS is the verified backend for
-externally provisioned scoped credentials.
+externally provisioned scoped credentials. MinIO is also verified only at the
+exact pinned release.
+
+The following `BackupStorage` shape is compatible with the MinIO conformance
+contract:
+
+```yaml
+spec:
+  backupStorageClassRef:
+    name: s3
+  location:
+    objectStore:
+      bucket: backups
+      prefix: lakes
+  parameters:
+    region: us-east-1
+    endpointURL: https://minio.object-storage.svc:9000
+    forcePathStyle: true
+    implementation: minio
+  authentication:
+    mode: AccessKey
+    credentialsSecretRef:
+      name: minio-bootstrap
+  tls:
+    ca:
+      secretKeyRef:
+        name: minio-ca
+        key: ca.crt
+```
+
+In the DuckLake `Instance`, opt into this certification only for a MinIO
+endpoint that is known to run the exact pinned release:
+
+```yaml
+parameters:
+  storage:
+    name: minio-s3
+    backendVersion: RELEASE.2025-04-22T22-12-26Z
+    attestations:
+      versioning: true
+      deleteMarkers: true
+      recovery: true
+      lifecycleRulesSafe: true
+```
+
+Without `backendVersion`, MinIO remains `unknown` and scoped credential
+classes cannot be selected. A different release, including a newer release,
+also remains unknown until its exact version is added to a separately tested
+allowlist. The provider cannot remotely identify a server release, so this
+declaration must come from the storage control plane that created the endpoint.
+
+`attestations` are persisted, immutable operator statements. Versioning,
+delete-marker, recovery, and lifecycle-rule-safety capabilities remain
+`unknown` unless the corresponding statement is present and `true`. These are
+not independently audited by the provider; the production storage operator must
+derive them from reviewed bucket configuration and retention policy. Omitting
+them keeps the endpoint usable for unscoped data operations but does not claim
+these guarantees.
+
+`spec.tls.insecureSkipVerify` is intentionally unsupported. Custom CA
+certificates are copied into the provider connection Secret as
+`storageCABundle`; consumers must configure their DuckDB/OpenSSL trust store
+from that bundle. The initialization Job does so automatically.
 
 See [examples/](examples/) and the generated contract in
 [definition/](definition/).
@@ -133,7 +199,8 @@ To recover:
    Backup or the source Instance and target time.
 4. Keep the source `parameters.storage.name`; the provider restores the catalog
    to a new, provider-owned PostgreSQL Instance and reuses the original
-   database, role, metadata schema, and retained object prefix.
+   database, role, metadata schema, retained object prefix, and (when present)
+   the certified `storage.backendVersion`.
 
 The Restore does not become successful until the recovered catalog Instance is
 ready. The DuckLake initialization Job then verifies that DuckDB can attach the
@@ -157,20 +224,35 @@ contract. `unknown` means the provider has not certified that guarantee and
 must not be interpreted as supported. `verified` means a repeatable lifecycle
 probe exists in this repository.
 
-| Backend | Basic lifecycle | Prefix isolation | Versioning / delete markers | Scoped credentials | Recovery |
-| --- | --- | --- | --- | --- | --- |
-| AWS S3 | unknown | unknown | unknown | unknown | unknown |
-| MinIO | unknown | unknown | unknown | unknown | unknown |
-| Ceph | unknown | unknown | unknown | unknown | unknown |
-| GCS S3 interoperability | unknown | unknown | unknown | unknown | unknown |
-| SeaweedFS | verified | verified | unknown | verified for externally provisioned Secrets | verified for provider-retained objects |
-| Generic `other` | unknown | unknown | unknown | unknown | unknown |
+| Backend | Basic lifecycle | TLS / path style | Prefix isolation | Concurrent I/O | Versioning / delete markers | Scoped credentials | Lifecycle-rule safety | Recovery |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| AWS S3 | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
+| **MinIO == RELEASE.2025-04-22T22-12-26Z** | verified | verified with custom CA | verified | verified | verified only with operator attestation | verified for externally provisioned Secrets | verified only with operator attestation that rules are safe | verified for retained objects only with operator attestation |
+| Ceph | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
+| GCS S3 interoperability | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
+| SeaweedFS | verified | unknown | verified | verified | unknown | verified for externally provisioned Secrets | unknown | verified for retained objects |
+| Generic `other` | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
 
-Only capability-marked operations are promised. In particular, `verified`
-basic lifecycle or prefix isolation does **not** imply versioning, credential
-scoping, or point-in-time recovery. The Batch 1 conformance suite expands this
-matrix; an unsupported or unverified capability must remain explicit rather
-than falling back silently.
+Only capability-marked operations are promised. The MinIO suite verifies
+DuckDB 1.5.6 against the exact MinIO `RELEASE.2025-04-22T22-12-26Z` over HTTPS with
+path-style URLs, including two isolated prefixes, parallel readers and
+writers, scoped read/write/read-only policies, overwrite versions, delete
+markers, marker removal, a restored catalog reading retained Parquet data,
+and the absence of provider-created lifecycle rules. It is not AWS S3
+certification and does not imply compatibility with another S3 implementation.
+
+MinIO scoped policies are test fixtures, not cloud policy generation. The
+provider accepts credentials from an operator-provisioned Secret but does not
+create users, buckets, policies, lifecycle rules, or IAM bindings. Production
+policy generation for AWS, an identity provider, or another MinIO control
+plane must remain in that system's reviewed infrastructure code.
+
+Lifecycle certification means only that the provider neither reads nor
+manages lifecycle rules, and a trusted operator has attested that bucket rules
+cannot invalidate recovery. External
+expiration, transition, abort, noncurrent-version, legal-hold, object-lock,
+replication, and encryption policies are not certified; rules must not expire
+or transition any object referenced by the oldest recoverable catalog.
 
 ## Recovery contract
 
@@ -181,13 +263,17 @@ DuckLake recovery joins two independently managed facts:
 2. Every Parquet object referenced by that catalog window must still exist in
    the configured prefix.
 
-The provider never expires DuckLake snapshots or deletes object files. For a
-backend with verified recovery support, the connection Secret reports
+The provider does not expire snapshots or delete object files in reconcile. For
+a backend with verified recovery support, the connection Secret reports
 `recoveryState=configured` with the oldest and latest catalog restore times,
 the selected catalog backup storage, and
-`recoveryObjectRetention=provider-retain-all`. SeaweedFS is currently the only
-verified retained-object backend, proven by restoring a catalog database and
-reading the DuckLake table through the restored metadata.
+`recoveryObjectRetention=provider-retain-all` unless destructive maintenance is
+requested. In that case the value is
+`provider-recovery-window-protected`. SeaweedFS is verified through its existing
+tests. The exact pinned MinIO release is a verified retained-object backend only
+when the storage operator persists a recovery attestation; the conformance suite
+demonstrates the restore but does not remotely audit arbitrary production
+buckets.
 
 `configured` means the provider's retention policy and the catalog's reported
 window are compatible. It is not a continuous integrity probe: missing or
@@ -201,10 +287,104 @@ unsupported for recovery status because the provider cannot observe its
 OpenEverest PITR window. Such configurations remain usable but publish an
 explicit unsupported recovery contract.
 
-No automatic GC or snapshot expiry may be added while its oldest candidate
-object predates the reported catalog recovery window. Cleanup work must
-therefore remain blocked on the recovery contract and revalidate every
-referenced object before deletion.
+MinIO's tested versioning semantics are explicit: an ordinary `DeleteObject`
+creates a current delete marker, the previous data versions remain available
+by version ID, and removing the marker exposes the latest retained version.
+The provider itself does not request versions, remove delete markers, or
+promise object rollback. Object lock, version retention, replication, and
+distributed MinIO deployment behavior remain unknown.
+
+Maintenance's effective floor is the earlier of the configured retention age
+and the reported catalog recovery window. Destructive Jobs are blocked while
+storage capabilities or the recovery window are unknown or incompatible.
+
+## Inventory and freshness
+
+Every Instance gets a dedicated inventory `CronJob` (every 30 minutes by
+default). Each run uses `ducklake_table_info` and `ducklake_snapshots` once and
+publishes a bounded, non-sensitive summary through the Job termination message:
+table and snapshot counts, data/delete file counts and bytes, last write, and
+catalog/store reachability. Reconcile never scans table or object contents.
+
+The connection Secret exposes the result as `inventory*` fields. The report is
+`fresh` until `operations.inventory.maxAgeSeconds` (two hours by default), then
+`stale`; failures and unknown reports remain explicit. Configure the schedule
+without creating an unbounded number of retained Jobs: the provider keeps one
+successful and one failed Job history.
+
+Freshness is computed from the Kubernetes Job completion timestamp, not the
+time reported by DuckDB. Reported observation and last-write timestamps more
+than five minutes after Job completion are rejected as clock-skew violations;
+malformed timestamps publish a failed/stale inventory state.
+
+```yaml
+parameters:
+  operations:
+    inventory:
+      schedule: "*/15 * * * *"
+      maxAgeSeconds: 3600
+```
+
+`healthObservedAt` follows the latest inventory observation. These are snapshots
+of metadata reachability, not continuous probes or guarantees that every object
+still exists.
+
+## Maintenance
+
+Maintenance is a separate `CronJob` and is disabled by default. It supports
+`report` and `destructive` modes for any combination of snapshot expiry,
+compaction, and orphan cleanup. Report mode uses metadata-only candidate counts
+and `ducklake_cleanup_old_files(..., dry_run => true)`. It never calls
+`ducklake_expire_snapshots` or `ducklake_merge_adjacent_files`.
+
+Destructive mode is explicit, but the controller still applies a report-first
+gate: it runs the exact policy in report mode and enables destructive execution
+only after that revision succeeds. Each run has `concurrencyPolicy: Forbid` and
+holds a PostgreSQL transaction-level advisory lock while applying DuckLake
+commands, preventing overlapping provider maintenance Jobs.
+
+1. Request a report:
+
+   ```yaml
+   parameters:
+     operations:
+       maintenance:
+         mode: report
+         schedule: "0 3 * * *"
+         expireSnapshots: true
+         compact: true
+         cleanupOrphans: true
+         retentionSeconds: 2592000
+         orphanGraceSeconds: 604800
+   ```
+
+2. Trigger one run immediately if needed and inspect the report:
+
+   ```bash
+   kubectl create job --from=cronjob/<instance>-maintenance \
+     <instance>-maintenance-report -n <namespace>
+   kubectl wait --for=condition=complete \
+     job/<instance>-maintenance-report -n <namespace>
+   kubectl get secret <instance>-conn -n <namespace> \
+     -o jsonpath='{.data.maintenanceState}' | base64 -d
+   ```
+
+3. Set `mode: destructive` only after reviewing `candidate*`, floors, and
+   `maintenanceFailure`. A compatible successful report is required before the
+   CronJob template switches to destructive actions.
+
+The connection contract reports the requested/effective mode, safety reason,
+protected recovery/snapshot/orphan floors, candidate counts, reclaimed bytes,
+last-run time, and failures. Candidate scheduled/orphan counts and byte totals are materialized before any
+destructive call. `maintenanceReclaimedBytes` is the byte total of paths
+actually returned by the scheduled-file and orphan deletion operations, joined
+to their pre-action sizes. It is deliberately not inferred from mutable
+post-action catalog totals; paths are never published.
+
+Destructive mode is unsupported for direct `catalog.cluster` references,
+read-only credentials, missing/unavailable catalog PITR, and backends whose
+basic lifecycle, prefix-isolation, or recovery capabilities are not verified.
+Changing a recovery floor or maintenance policy requires a new report.
 
 ## Version and rotation behavior
 
@@ -227,6 +407,16 @@ covered by that matrix. Clients should reload the connection Secret after a
 credential rotation: the provider updates all material atomically in
 Kubernetes, but it cannot keep a retired catalog password or object credential
 valid in an external system.
+
+## Explicit non-certification
+
+This increment certifies one local, single-node, exactly pinned MinIO release.
+The following remain unknown and are not promised: AWS S3,
+Ceph, GCS S3 interoperability, generic `other` endpoints, MinIO clusters using
+distributed/erasure deployment, MinIO over virtual-host-style URLs, STS or
+workload identity, customer-managed KMS, object lock, replication, external
+tenant provisioning, and every other MinIO release until separately tested and
+allowlisted.
 
 ## Connection contract
 
@@ -303,15 +493,17 @@ Included now:
 - CNPG catalog role/database provisioning;
 - S3-compatible `BackupStorage` integration;
 - one-time DuckLake initialization;
+- bounded periodic inventory with explicit freshness;
+- report-first asynchronous snapshot, compaction, and orphan maintenance;
 - provider-managed catalog backups and PITR;
 - new-Instance recovery with retained object data;
 - typed connection output and finalizer/owner cleanup.
 
 The provider metrics endpoint exposes initialization, availability, active
-revision, DuckDB version, and last-verification freshness as Prometheus
-gauges. Expensive table/file inventory scans remain deliberately out of the
-reconcile path; the published health snapshot is created only by a completed
-initialization Job.
+revision, DuckDB version, last-verification/inventory freshness, inventory
+counts and bytes, maintenance reclaimed bytes, and maintenance failure as
+Prometheus gauges. Expensive table/file operations remain outside reconcile and
+run only in the dedicated inventory and maintenance Jobs.
 
 The provider chart declares and exposes this endpoint as the `metrics` port on
 the provider Pod and Service. It serves aggregate provider-controller metrics;
@@ -329,7 +521,7 @@ Intentionally deferred:
 - ETL schedules and recipes;
 - hard quotas;
 - object-policy generation;
-- automatic snapshot expiry/orphan GC;
+- automatic maintenance without explicit policy opt-in;
 - object-store rollback or version-aware point-in-time recovery.
 
 ## Development

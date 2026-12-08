@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/openeverest/provider-ducklake/definition"
 )
 
 func TestEnsureDelegatedBackup(t *testing.T) {
@@ -191,6 +192,10 @@ func TestSyncRestoreCreatesRecoveredCatalogInstance(t *testing.T) {
 	}
 	manifest := recoveryManifestFixture()
 	manifest.CatalogBackup = sourceBackup.Status.OperatorBackupRef.Name
+	manifest.StorageAttestations = &definition.StorageBackendAttestations{
+		Versioning: true, DeleteMarkers: true,
+		Recovery: true, LifecycleRulesSafe: true,
+	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -260,6 +265,10 @@ func TestSyncRestoreCreatesRecoveredCatalogInstance(t *testing.T) {
 		t.Fatalf(
 			"persisted catalog = %q, want %q",
 			persisted.CatalogInstance, recovered.Name)
+	}
+	if persisted.StorageAttestations == nil ||
+		*persisted.StorageAttestations != *manifest.StorageAttestations {
+		t.Fatalf("persisted storage attestations = %+v", persisted.StorageAttestations)
 	}
 	_, catalogSource, err := resolveRecoverySource(ctx, restore)
 	if err != nil {
@@ -495,6 +504,82 @@ func TestResolveDesiredUsesRecoveredCatalogIdentity(t *testing.T) {
 	}
 	if len(errs) != 0 {
 		t.Fatalf("recovery reference validation = %v", errs)
+	}
+}
+
+func TestResolveDesiredLoadsCertifiedMinIOTLS(t *testing.T) {
+	t.Parallel()
+
+	instance := instanceWithParameters(
+		`{"catalog":{"cluster":"catalog"},"storage":{"name":"minio","backendVersion":"RELEASE.2025-04-22T22-12-26Z","attestations":{"versioning":true,"deleteMarkers":true,"recovery":true,"lifecycleRulesSafe":true}}}`)
+	instance.Name = "analytics"
+	instance.Namespace = "team-a"
+	instance.Spec.Components = map[string]corev1alpha1.ComponentSpec{
+		"lakehouse": {Image: "duckdb/duckdb:1.5.6", Version: "1.5.6"},
+	}
+	storage := &backupv1alpha1.BackupStorage{
+		ObjectMeta: metav1.ObjectMeta{Name: "minio", Namespace: "team-a"},
+		Spec: backupv1alpha1.BackupStorageSpec{
+			BackupStorageClassRef: commonv1alpha1.ObjectRef{Name: "s3"},
+			Location: backupv1alpha1.BackupStorageLocation{
+				ObjectStore: &backupv1alpha1.ObjectStoreLocation{Bucket: "backups"},
+			},
+			Parameters: &runtime.RawExtension{Raw: []byte(
+				`{"region":"us-east-1","endpointURL":"https://minio:9000","forcePathStyle":true,"implementation":"minio"}`,
+			)},
+			Authentication: commonv1alpha1.Authentication{
+				Mode: "AccessKey",
+				CredentialsSecretRef: &commonv1alpha1.SecretRef{
+					Name: "minio-credentials",
+				},
+			},
+			TLS: &commonv1alpha1.TLSConfig{
+				CA: &commonv1alpha1.CABundleSource{
+					SecretKeyRef: &commonv1alpha1.SecretKeyRef{
+						Name: "minio-ca",
+						Key:  "ca.crt",
+					},
+				},
+			},
+		},
+	}
+	credentials := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "minio-credentials", Namespace: "team-a"},
+		Data: map[string][]byte{
+			storageCredentialAccessKey: []byte("access"),
+			storageCredentialSecretKey: []byte("secret"),
+		},
+	}
+	ca := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "minio-ca", Namespace: "team-a"},
+		Data:       map[string][]byte{"ca.crt": []byte("test CA bundle")},
+	}
+	client := fake.NewClientBuilder().
+		WithScheme(recoveryTestScheme(t)).
+		WithObjects(storage, credentials, ca).
+		Build()
+
+	desired, err := resolveDesired(
+		controller.NewContext(t.Context(), client, instance, "ducklake"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desired.storageBackend.BasicOperations != capabilityVerified ||
+		desired.storageBackend.Recovery != capabilityVerified ||
+		desired.storageBackend.Versioning != capabilityVerified ||
+		desired.storageBackend.DeleteMarkers != capabilityVerified ||
+		desired.storageBackend.LifecycleRules != capabilityVerified {
+		t.Fatalf("MinIO capabilities = %+v", desired.storageBackend)
+	}
+	if desired.storageTLSMode != "custom-ca" ||
+		desired.storageCASecretRef != "minio-ca" ||
+		string(desired.storageCABundle) != "test CA bundle" {
+		t.Fatalf("TLS settings = mode %q ref %q CA %q",
+			desired.storageTLSMode, desired.storageCASecretRef, desired.storageCABundle)
+	}
+	if desired.storageEndpoint != "minio:9000" || !desired.storageSSL || !desired.storagePathStyle {
+		t.Fatalf("endpoint settings = %q SSL=%t pathStyle=%t",
+			desired.storageEndpoint, desired.storageSSL, desired.storagePathStyle)
 	}
 }
 

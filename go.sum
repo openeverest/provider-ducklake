@@ -218,8 +218,8 @@ github.com/onsi/ginkgo/v2 v2.34.0 h1:aN3Us823mHHTSWMIi8WIQTdYuSPhl2lWY46E/w3SiAk
 github.com/onsi/ginkgo/v2 v2.34.0/go.mod h1:+aXOY+vzZ5mu2iI2HpTZUPmM//oQfsNFX6gU9kNcA44=
 github.com/onsi/gomega v1.44.0 h1:eAiGl3Pw5jz5GQdDff0BcxYpAX1JxW8xD7mFUuwNfZQ=
 github.com/onsi/gomega v1.44.0/go.mod h1:e/C2HwaZ1DhvjzXXuFhcR7hY7Sh9pl7MmoWKEjzwcdA=
-github.com/openeverest/openeverest/v2 v2.0.0-alpha.1 h1:AhaWWpcDdPxwO00cINj9RFuEE7WoQIilmokNaJDvYy0=
-github.com/openeverest/openeverest/v2 v2.0.0-alpha.1/go.mod h1:mYF7STRFhUBgGYCmjdiX9j2NUNTBRW6rBlgzUd3Qb4k=
+github.com/openeverest/openeverest/v2 v2.0.0-dev.2.0.20261204152111-ec5d810cdeee h1:nIeQW1q+1qmuhOm13Kea2TCnDWnDdVVsbFGTjmorRG0=
+github.com/openeverest/openeverest/v2 v2.0.0-dev.2.0.20261204152111-ec5d810cdeee/go.mod h1:bW/vtTpKzNNw2Xg2Q0SiY27SaPKB2jsxtz6C90WjNI4=
 github.com/openeverest/provider-sdk v0.4.0 h1:rtVBt+MrUl1egEQyAltrP4OfiuiorXTLbDkf+RRoOmY=
 github.com/openeverest/provider-sdk v0.4.0/go.mod h1:a4LuccW4OQdgJXLhMFOqvUdISUdOI4tyWYL65d9OiDs=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=

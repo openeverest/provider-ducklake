@@ -11,11 +11,11 @@ spec:
     assert: 30s
     delete: 30s
     error: 30s
-    exec: 60s
-    cleanup: 60s
+    exec: 5m
+    cleanup: 5m
   cleanup:
     skipDelete: false
   report:
     format: XML
     name: chainsaw-report
-    path: /tmp
+    path: .conformance-evidence

@@ -1,0 +1,35 @@
+apiVersion: core.openeverest.io/v1alpha1
+kind: Instance
+metadata:
+  name: analytics-maintained
+spec:
+  providerRef:
+    name: ducklake
+  version: 1.0.0
+  topology:
+    type: default
+  parameters:
+    catalog:
+      instanceRef: platform-postgres
+    storage:
+      name: lake-data
+      backend: seaweedfs
+      credentialClass: maintenance
+      credentialSecretRef: lake-data-maintenance
+    operations:
+      inventory:
+        schedule: "*/30 * * * *"
+        maxAgeSeconds: 7200
+      maintenance:
+        # Start in report mode. Change to destructive only after reviewing the
+        # matching successful report in the connection Secret.
+        mode: report
+        schedule: "0 3 * * *"
+        expireSnapshots: true
+        compact: true
+        cleanupOrphans: true
+        retentionSeconds: 2592000
+        orphanGraceSeconds: 604800
+  components:
+    lakehouse:
+      version: 1.5.6
