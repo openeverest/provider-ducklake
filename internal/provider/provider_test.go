@@ -557,6 +557,24 @@ func TestStartupSQLUsesMountedSecretFiles(t *testing.T) {
 	}
 }
 
+func TestStartupSQLUsesCertifiedStorageCA(t *testing.T) {
+	t.Parallel()
+
+	desired := &desiredLake{storageCABundle: []byte("certified CA")}
+	sql := buildStartupSQL(
+		desired,
+		"ATTACH 'ducklake:postgres:' AS lake (DATA_PATH 's3://backups/team/')",
+	)
+	for _, expected := range []string{
+		"SET ca_cert_file = '/var/run/plugin-duckdb/connection/storageCABundle'",
+		"SET enable_server_cert_verification = true",
+	} {
+		if !strings.Contains(sql, expected) {
+			t.Fatalf("startup SQL does not contain %q:\n%s", expected, sql)
+		}
+	}
+}
+
 func TestValidateRejectsUnknownStorageBackend(t *testing.T) {
 	t.Parallel()
 

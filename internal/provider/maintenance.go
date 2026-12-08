@@ -329,7 +329,7 @@ FROM postgres_query('maintenance_catalog',
   'SELECT pg_advisory_unlock(%d, %d) AS unlocked');
 `, maintenanceAdvisoryClass, maintenanceAdvisoryKey)
 	}
-	return operationAttachSQL + fmt.Sprintf(`
+	return operationAttachSQLFor(desired) + fmt.Sprintf(`
 %s
 CREATE TEMP TABLE maintenance_policy AS
 SELECT

@@ -261,6 +261,15 @@ func TestOperationPodCarriesCertifiedStorageCA(t *testing.T) {
 	if !found {
 		t.Fatal("operation Pod does not configure the custom storage CA")
 	}
+	operationSQL := inventorySQLFor(desired, "revision")
+	for _, expected := range []string{
+		"SET ca_cert_file = '/var/run/ducklake/storage/ca.pem'",
+		"SET enable_server_cert_verification = true",
+	} {
+		if !strings.Contains(operationSQL, expected) {
+			t.Fatalf("operation SQL does not contain %q", expected)
+		}
+	}
 }
 
 func TestValidateInventoryTimesAndTrustedFreshness(t *testing.T) {

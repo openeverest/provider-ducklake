@@ -89,7 +89,7 @@ func applyInventoryCronJob(c *controller.Context, desired *desiredLake) error {
 					BackoffLimit:            &zero,
 					ActiveDeadlineSeconds:   &deadline,
 					TTLSecondsAfterFinished: &ttl,
-					Template:                operationPodTemplate(desired, labels, inventorySQL(revision)),
+					Template:                operationPodTemplate(desired, labels, inventorySQLFor(desired, revision)),
 				},
 			},
 		},
@@ -206,7 +206,15 @@ func inventoryRevision(desired *desiredLake) string {
 }
 
 func inventorySQL(revision string) string {
-	return operationAttachSQL + fmt.Sprintf(`
+	return inventorySQLWithAttach(operationAttachSQL, revision)
+}
+
+func inventorySQLFor(desired *desiredLake, revision string) string {
+	return inventorySQLWithAttach(operationAttachSQLFor(desired), revision)
+}
+
+func inventorySQLWithAttach(attachSQL, revision string) string {
+	return attachSQL + fmt.Sprintf(`
 CREATE TEMP TABLE operation_table_inventory AS
 SELECT
   count(*)::BIGINT AS tables,
@@ -268,6 +276,21 @@ ATTACH 'ducklake:postgres:' AS lake (
   METADATA_SCHEMA getenv('METADATA_SCHEMA'),
   DATA_INLINING_ROW_LIMIT 0
 );`
+
+func operationAttachSQLFor(desired *desiredLake) string {
+	if len(desired.storageCABundle) == 0 {
+		return operationAttachSQL
+	}
+	return strings.Replace(
+		operationAttachSQL,
+		"LOAD ducklake;\n",
+		`LOAD ducklake;
+SET ca_cert_file = '/var/run/ducklake/storage/ca.pem';
+SET enable_server_cert_verification = true;
+`,
+		1,
+	)
+}
 
 const operationRunnerScript = `set -eu
 report="$(duckdb -noheader -list -bail -c "$1")"

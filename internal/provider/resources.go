@@ -439,7 +439,7 @@ func applyRuntimeSecret(c *controller.Context, desired *desiredLake) error {
 	return nil
 }
 
-func buildStartupSQL(_ *desiredLake, attachSpec string) string {
+func buildStartupSQL(desired *desiredLake, attachSpec string) string {
 	secretVariable := func(variable, key string) string {
 		return fmt.Sprintf(
 			"SET VARIABLE %s = (SELECT trim(content) FROM read_text('/var/run/plugin-duckdb/connection/%s'));",
@@ -448,12 +448,19 @@ func buildStartupSQL(_ *desiredLake, attachSpec string) string {
 	secretValue := func(variable string) string {
 		return fmt.Sprintf("getvariable('%s')", variable)
 	}
+	caSQL := ""
+	if len(desired.storageCABundle) != 0 {
+		caSQL = `SET ca_cert_file = '/var/run/plugin-duckdb/connection/storageCABundle';
+SET enable_server_cert_verification = true;
+`
+	}
 	return fmt.Sprintf(`INSTALL httpfs;
 INSTALL postgres;
 INSTALL ducklake;
 LOAD httpfs;
 LOAD postgres;
 LOAD ducklake;
+%s
 %s
 %s
 %s
@@ -494,6 +501,7 @@ CREATE SECRET storage_secret (
 		secretVariable("storage_endpoint", "storageEndpoint"),
 		secretVariable("storage_path_style", "storagePathStyle"),
 		secretVariable("storage_use_ssl", "storageUseSSL"),
+		caSQL,
 		secretValue("catalog_host"),
 		secretValue("catalog_port"),
 		secretValue("catalog_database"),
@@ -530,7 +538,7 @@ func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
 							"-ec",
 							operationRunnerScript,
 							"duckdb-initialize",
-							initializationSQL,
+							initializationSQLFor(desired),
 						},
 						TerminationMessagePolicy: corev1.TerminationMessageReadFile,
 						Env: envFromSecret(secretName,
@@ -575,6 +583,10 @@ func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
 }
 
 const initializationSQL = operationAttachSQL + initializationInventorySQL
+
+func initializationSQLFor(desired *desiredLake) string {
+	return operationAttachSQLFor(desired) + initializationInventorySQL
+}
 
 const initializationInventorySQL = `
 CREATE TEMP TABLE operation_table_inventory AS
