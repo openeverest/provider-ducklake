@@ -22,6 +22,9 @@ _IMG_TAG  = $(lastword $(subst :, ,$(IMG)))
 
 # k3d cluster name (must match dev/k3d_config.yaml metadata.name)
 K3D_CLUSTER_NAME ?= provider-ducklake-test
+MINIO_TEST_DUCKDB_IMG ?= provider-ducklake-test-duckdb:1.5.6
+MINIO_TEST_MINIO_IMG ?= provider-ducklake-test-minio:RELEASE.2025-04-22T22-12-26Z
+MINIO_TEST_MC_IMG ?= provider-ducklake-test-mc:RELEASE.2025-02-08T19-14-21Z
 
 # controller-gen version
 CONTROLLER_TOOLS_VERSION ?= v0.18.0
@@ -145,14 +148,31 @@ test-integration: ## Run all integration tests against the current cluster.
 
 .PHONY: test-integration-core
 test-integration-core: ## Run core integration tests.
+	mkdir -p .conformance-evidence
 	. ./test/vars.sh && chainsaw test --config ./test/integration/.chainsaw.yaml ./test/integration/core
 
 .PHONY: test-integration-storage
 test-integration-storage: ## Run object-storage conformance tests.
+	mkdir -p .conformance-evidence
 	. ./test/vars.sh && chainsaw test --config ./test/integration/.chainsaw.yaml ./test/integration/storage
 
+.PHONY: build-minio-test-images
+build-minio-test-images: ## Build the pinned MinIO conformance runtime images.
+	$(CONTAINER_TOOL) build -f test/integration/minio/Dockerfile.duckdb \
+		-t $(MINIO_TEST_DUCKDB_IMG) .
+	$(CONTAINER_TOOL) build -f test/integration/minio/Dockerfile.minio \
+		-t $(MINIO_TEST_MINIO_IMG) .
+	$(CONTAINER_TOOL) build -f test/integration/minio/Dockerfile.mc \
+		-t $(MINIO_TEST_MC_IMG) .
+
+.PHONY: load-minio-test-images
+load-minio-test-images: build-minio-test-images
+	k3d image import $(MINIO_TEST_DUCKDB_IMG) $(MINIO_TEST_MINIO_IMG) \
+		$(MINIO_TEST_MC_IMG) -c $(K3D_CLUSTER_NAME)
+
 .PHONY: test-integration-minio
-test-integration-minio: ## Run MinIO production-backend conformance tests.
+test-integration-minio: load-minio-test-images ## Run MinIO production-backend conformance tests.
+	mkdir -p .conformance-evidence
 	. ./test/vars.sh && chainsaw test --config ./test/integration/.chainsaw.yaml ./test/integration/minio
 
 .PHONY: load-image

@@ -32,7 +32,7 @@ spec:
               mountPath: /backup
       containers:
         - name: read-restored
-          image: duckdb/duckdb:1.5.6
+          image: provider-ducklake-test-duckdb:1.5.6
           command: [duckdb, -bail, -c]
           args:
             - |
@@ -42,6 +42,8 @@ spec:
               LOAD httpfs;
               LOAD postgres;
               LOAD ducklake;
+              SET ca_cert_file = '/cert/ca.pem';
+              SET enable_server_cert_verification = true;
               CREATE SECRET catalog_secret (
                 TYPE postgres, HOST 'ducklake-catalog', PORT 5432,
                 DATABASE 'ducklake_restored_minio', USER 'postgres',

@@ -11,7 +11,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: writer
-          image: duckdb/duckdb:1.5.6
+          image: provider-ducklake-test-duckdb:1.5.6
           command: [sh, -ec]
           args:
             - |
@@ -19,6 +19,8 @@ spec:
               cat > /work/write.sql <<'SQL'
               INSTALL httpfs;
               LOAD httpfs;
+              SET ca_cert_file = '/cert/ca.pem';
+              SET enable_server_cert_verification = true;
               CREATE SECRET storage_secret (
                 TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'),
                 SECRET getenv('S3_SECRET_ACCESS_KEY'), REGION 'us-east-1',
@@ -69,7 +71,7 @@ spec:
             - name: work
               mountPath: /work
         - name: reader
-          image: duckdb/duckdb:1.5.6
+          image: provider-ducklake-test-duckdb:1.5.6
           command: [sh, -ec]
           args:
             - |
@@ -77,6 +79,8 @@ spec:
               while ! duckdb -bail -c "
                 INSTALL httpfs;
                 LOAD httpfs;
+                SET ca_cert_file = '/cert/ca.pem';
+                SET enable_server_cert_verification = true;
                 CREATE SECRET storage_secret (
                   TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'),
                   SECRET getenv('S3_SECRET_ACCESS_KEY'), REGION 'us-east-1',
@@ -96,6 +100,8 @@ spec:
                 duckdb -bail -c "
                   INSTALL httpfs;
                   LOAD httpfs;
+                  SET ca_cert_file = '/cert/ca.pem';
+                  SET enable_server_cert_verification = true;
                   CREATE SECRET storage_secret (
                     TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'),
                     SECRET getenv('S3_SECRET_ACCESS_KEY'), REGION 'us-east-1',
@@ -147,12 +153,14 @@ spec:
       restartPolicy: Never
       containers:
         - name: validator
-          image: duckdb/duckdb:1.5.6
+          image: provider-ducklake-test-duckdb:1.5.6
           command: [duckdb, -bail, -c]
           args:
             - |
               INSTALL httpfs;
               LOAD httpfs;
+              SET ca_cert_file = '/cert/ca.pem';
+              SET enable_server_cert_verification = true;
               CREATE SECRET storage_secret (
                 TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'),
                 SECRET getenv('S3_SECRET_ACCESS_KEY'), REGION 'us-east-1',
