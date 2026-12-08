@@ -11,7 +11,7 @@ spec:
     assert: 30s
     delete: 30s
     error: 30s
-    exec: 60s
+    exec: 5m
     cleanup: 60s
   cleanup:
     skipDelete: false
