@@ -107,5 +107,6 @@ jobs:
         with:
           name: chainsaw-${{ inputs.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .conformance-evidence
+          include-hidden-files: true
           if-no-files-found: ${{ inputs.suite == 'minio' && 'error' || 'warn' }}
           retention-days: 30

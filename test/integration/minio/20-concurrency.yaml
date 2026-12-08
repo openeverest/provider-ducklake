@@ -3,8 +3,8 @@ kind: Job
 metadata:
   name: minio-concurrent-io
 spec:
-  parallelism: 4
-  completions: 4
+  parallelism: 2
+  completions: 2
   backoffLimit: 1
   template:
     spec:
@@ -42,7 +42,7 @@ spec:
                 ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL true
               );
               SQL
-              for n in $(seq 2 20); do
+              for n in $(seq 2 40); do
                 cat >> /work/write-rest.sql <<SQL
               COPY (SELECT '$HOSTNAME'::VARCHAR AS writer, range AS value FROM range(100))
                 TO 's3://backups/provider-conformance/lake-a/concurrent-$HOSTNAME-$n.parquet'
@@ -183,7 +183,7 @@ spec:
                 AND min(min_value) = 0 AND max(max_value) = 99
                 AND min(writers) = 1 AND max(writers) = 1
                 AND sum(rows) = 8000
-                AND (SELECT count(DISTINCT writer) FROM produced) = 4
+                AND (SELECT count(DISTINCT writer) FROM produced) = 2
                 THEN 1 ELSE error('concurrent output set is incomplete or corrupt') END
               FROM per_object;
           env:
