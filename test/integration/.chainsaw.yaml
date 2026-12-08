@@ -12,7 +12,7 @@ spec:
     delete: 30s
     error: 30s
     exec: 5m
-    cleanup: 60s
+    cleanup: 5m
   cleanup:
     skipDelete: false
   report:
