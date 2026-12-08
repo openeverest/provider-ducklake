@@ -13,9 +13,6 @@ spec:
           command: [duckdb, -bail, -c]
           args:
             - |
-              INSTALL httpfs;
-              INSTALL postgres;
-              INSTALL ducklake;
               LOAD httpfs;
               LOAD postgres;
               LOAD ducklake;

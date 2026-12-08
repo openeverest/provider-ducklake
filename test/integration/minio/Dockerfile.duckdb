@@ -1,8 +1,13 @@
 FROM duckdb/duckdb:1.5.6 AS duckdb
 
+FROM duckdb AS extensions
+
+RUN /duckdb -c "INSTALL httpfs; INSTALL postgres; INSTALL ducklake;"
+
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 COPY --from=duckdb /duckdb /usr/bin/duckdb
 COPY --from=duckdb /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=extensions /root/.duckdb/extensions /root/.duckdb/extensions
 
 ENTRYPOINT ["/usr/bin/duckdb"]

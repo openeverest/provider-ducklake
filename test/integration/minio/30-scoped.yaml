@@ -13,7 +13,6 @@ spec:
           command: [duckdb, -bail, -c]
           args:
             - |
-              INSTALL httpfs;
               LOAD httpfs;
               SET ca_cert_file = '/cert/ca.pem';
               SET enable_server_cert_verification = true;
@@ -41,7 +40,6 @@ spec:
           command: [duckdb, -bail, -c]
           args:
             - |
-              INSTALL httpfs;
               LOAD httpfs;
               SET ca_cert_file = '/cert/ca.pem';
               SET enable_server_cert_verification = true;
@@ -86,7 +84,6 @@ spec:
           command: [duckdb, -bail, -c]
           args:
             - |
-              INSTALL httpfs;
               LOAD httpfs;
               SET ca_cert_file = '/cert/ca.pem';
               SET enable_server_cert_verification = true;

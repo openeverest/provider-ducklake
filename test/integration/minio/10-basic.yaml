@@ -14,7 +14,6 @@ spec:
           args:
             - |
               duckdb -bail -c "
-                INSTALL httpfs;
                 LOAD httpfs;
                 SET ca_cert_file = '/cert/ca.pem';
                 SET enable_server_cert_verification = true;
