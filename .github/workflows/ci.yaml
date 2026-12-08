@@ -91,6 +91,9 @@ jobs:
       - name: Lint Helm chart
         run: helm lint charts/provider-ducklake
 
+      - name: Verify restricted chart render
+        run: make helm-template
+
   # Each integration suite runs as a separate job through the reusable
   # integration-test.yaml workflow. To add a suite, create a directory under
   # test/integration/, add a matching test-integration-<suite> Make target,

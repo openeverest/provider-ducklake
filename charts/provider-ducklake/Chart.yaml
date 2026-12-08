@@ -4,6 +4,7 @@ description: A Helm chart for deploying the OpenEverest provider-ducklake provid
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
+kubeVersion: ">=1.32.0-0"
 keywords:
   - openeverest
   - provider

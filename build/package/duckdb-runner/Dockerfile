@@ -5,4 +5,9 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 COPY --from=duckdb /duckdb /usr/bin/duckdb
 COPY --from=duckdb /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 
+ENV HOME=/tmp/duckdb-home \
+    XDG_CACHE_HOME=/tmp/duckdb-home/.cache
+
+USER 65532:65532
+
 ENTRYPOINT ["/usr/bin/duckdb"]
