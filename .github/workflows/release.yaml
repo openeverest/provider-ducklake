@@ -53,7 +53,8 @@ jobs:
 
       - name: Verify README compatibility table covers this release
         run: |
-          MINOR="${VERSION%.*}"   # 0.2.7 -> 0.2
+          BASE_VERSION="${VERSION%%-*}"
+          MINOR="${BASE_VERSION%.*}"   # 0.2.7 -> 0.2
           if ! grep -qF '| `'"${MINOR}"'.x`' README.md; then
             echo "README compatibility table has no row for the ${MINOR}.x series - update it before tagging."
             exit 1
