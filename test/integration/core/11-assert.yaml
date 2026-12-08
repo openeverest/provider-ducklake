@@ -10,7 +10,7 @@ spec:
     spec:
       containers:
         - name: initialize
-          image: duckdb/duckdb:1.5.6
+          image: ghcr.io/openeverest/provider-ducklake-duckdb:1.5.6-v1
 ---
 apiVersion: v1
 kind: Secret

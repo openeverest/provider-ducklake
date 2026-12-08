@@ -187,9 +187,10 @@ func addStorageCABundleToPod(
 
 func operationLabels(instance, operation, revision string) map[string]string {
 	return map[string]string{
-		operationLabelInstance: instance,
-		operationLabelType:     operation,
-		operationLabelRevision: revision,
+		"app.kubernetes.io/instance": instance,
+		operationLabelInstance:       instance,
+		operationLabelType:           operation,
+		operationLabelRevision:       revision,
 	}
 }
 
