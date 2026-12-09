@@ -40,6 +40,8 @@ package provider
 // CNPG catalog database and role resources.
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=databases;databaseroles,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=databases/status;databaseroles/status;clusters,verbs=get;list;watch
+// The catalog instance manager needs scoped access to the provider-owned role password.
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;update;patch;delete
 
 // DuckLake initialization/operation Jobs and periodic operation contracts.
 // +kubebuilder:rbac:groups=batch,resources=jobs;cronjobs,verbs=get;list;watch;create;update;patch;delete
