@@ -28,6 +28,7 @@ const (
 	operationLabelRevision        = "ducklake.openeverest.io/revision"
 	operationInventory            = "inventory"
 	operationMaintenance          = "maintenance"
+	operationRuntimeRevision      = "2"
 	maxOperationReportBytes       = 4 * 1024
 	inventoryClockSkewTolerance   = 5 * time.Minute
 )

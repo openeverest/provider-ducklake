@@ -780,6 +780,7 @@ func initializationRevision(desired *desiredLake) string {
 		string(desired.storageCABundle),
 		initializationSQL,
 		operationRunnerScript,
+		operationRuntimeRevision,
 		connectionContractVersion,
 	}, "\x00")))
 	return hex.EncodeToString(sum[:6])
