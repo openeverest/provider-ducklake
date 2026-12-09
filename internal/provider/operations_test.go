@@ -136,6 +136,7 @@ func TestMaintenanceSQLKeepsDestructiveFunctionsOutOfReport(t *testing.T) {
 			},
 		},
 	}
+
 	safety := maintenanceSafety{
 		Safe:          true,
 		RecoveryFloor: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
@@ -204,6 +205,47 @@ func TestMaintenanceSQLKeepsDestructiveFunctionsOutOfReport(t *testing.T) {
 	}
 }
 
+func TestOperationPodTemplateProvidesWritableDuckDBHome(t *testing.T) {
+	t.Parallel()
+
+	template := operationPodTemplate(
+		&desiredLake{instanceName: "analytics", image: "duckdb/duckdb:1.5.6"},
+		map[string]string{"test": "true"},
+		"SELECT 1;",
+	)
+	if len(template.Spec.Containers) != 1 {
+		t.Fatalf("containers = %d, want 1", len(template.Spec.Containers))
+	}
+	container := template.Spec.Containers[0]
+	foundHome := false
+	for _, env := range container.Env {
+		if env.Name == "HOME" && env.Value == "/tmp/duckdb-home" {
+			foundHome = true
+		}
+	}
+	if !foundHome {
+		t.Fatalf("HOME environment is missing: %+v", container.Env)
+	}
+	foundMount := false
+	for _, mount := range container.VolumeMounts {
+		if mount.Name == "duckdb-home" && mount.MountPath == "/tmp/duckdb-home" {
+			foundMount = true
+		}
+	}
+	if !foundMount {
+		t.Fatalf("DuckDB home mount is missing: %+v", container.VolumeMounts)
+	}
+	foundVolume := false
+	for _, volume := range template.Spec.Volumes {
+		if volume.Name == "duckdb-home" && volume.EmptyDir != nil {
+			foundVolume = true
+		}
+	}
+	if !foundVolume {
+		t.Fatalf("DuckDB home volume is missing: %+v", template.Spec.Volumes)
+	}
+}
+
 func TestOperationReportIsSingleBoundedRedactedJSON(t *testing.T) {
 	t.Parallel()
 
@@ -246,9 +288,14 @@ func TestOperationPodCarriesCertifiedStorageCA(t *testing.T) {
 	desired.storageCABundle = []byte("certified CA")
 	pod := operationPodTemplate(desired, nil, "SELECT 1")
 
-	if len(pod.Spec.Volumes) != 1 ||
-		pod.Spec.Volumes[0].Secret == nil ||
-		pod.Spec.Volumes[0].Secret.SecretName != runtimeSecretName(desired.instanceName) {
+	foundCA := false
+	for _, volume := range pod.Spec.Volumes {
+		if volume.Secret != nil &&
+			volume.Secret.SecretName == runtimeSecretName(desired.instanceName) {
+			foundCA = true
+		}
+	}
+	if !foundCA {
 		t.Fatalf("operation Pod did not mount the runtime storage CA: %+v", pod.Spec.Volumes)
 	}
 	found := false

@@ -616,6 +616,7 @@ func applyInitializationJob(c *controller.Context, desired *desiredLake) error {
 			},
 		},
 	}
+	addDuckDBHomeToPod(&job.Spec.Template.Spec)
 	addStorageCABundleToPod(
 		&job.Spec.Template.Spec, secretName, desired.storageCABundle)
 	job.Labels = labels

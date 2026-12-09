@@ -149,8 +149,28 @@ func operationPodTemplate(
 			}},
 		},
 	}
+	addDuckDBHomeToPod(&template.Spec)
 	addStorageCABundleToPod(&template.Spec, runtimeSecretName(desired.instanceName), desired.storageCABundle)
 	return template
+}
+
+func addDuckDBHomeToPod(pod *corev1.PodSpec) {
+	const home = "/tmp/duckdb-home"
+	container := &pod.Containers[0]
+	container.Env = append(container.Env, corev1.EnvVar{
+		Name:  "HOME",
+		Value: home,
+	})
+	container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
+		Name:      "duckdb-home",
+		MountPath: home,
+	})
+	pod.Volumes = append(pod.Volumes, corev1.Volume{
+		Name: "duckdb-home",
+		VolumeSource: corev1.VolumeSource{
+			EmptyDir: &corev1.EmptyDirVolumeSource{},
+		},
+	})
 }
 
 func addStorageCABundleToPod(
