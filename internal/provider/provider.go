@@ -9,6 +9,7 @@ import (
 	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -40,6 +41,7 @@ func New() *Provider {
 		SchemeFuncs: []func(*runtime.Scheme) error{
 			corev1.AddToScheme,
 			batchv1.AddToScheme,
+			rbacv1.AddToScheme,
 			cnpgv1.AddToScheme,
 			backupv1alpha1.AddToScheme,
 			corev1alpha1.AddToScheme,
@@ -50,6 +52,8 @@ func New() *Provider {
 			controller.WatchOwned(&corev1.Secret{}),
 			controller.WatchOwned(&batchv1.Job{}),
 			controller.WatchOwned(&batchv1.CronJob{}),
+			controller.WatchOwned(&rbacv1.Role{}),
+			controller.WatchOwned(&rbacv1.RoleBinding{}),
 			controller.WatchExternal(
 				&corev1.Pod{},
 				handler.EnqueueRequestsFromMapFunc(p.enqueueOperation),
