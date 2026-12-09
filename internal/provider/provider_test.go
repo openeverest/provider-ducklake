@@ -227,6 +227,23 @@ func TestEnsureCatalogResourcesGrantsOnlyRolePassword(t *testing.T) {
 	}
 }
 
+func TestProviderRegistersCatalogAccessRBACScheme(t *testing.T) {
+	t.Parallel()
+
+	scheme := runtime.NewScheme()
+	for _, add := range New().SchemeFuncs {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := scheme.ObjectKinds(&rbacv1.Role{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := scheme.ObjectKinds(&rbacv1.RoleBinding{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestConnectionDetailsMatchesPluginEnvelope(t *testing.T) {
 	t.Parallel()
 	scheme := runtime.NewScheme()
