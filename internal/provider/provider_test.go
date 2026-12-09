@@ -7,8 +7,10 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -151,6 +153,94 @@ func TestDuckDBEndpointOmitsSchemeDefaultPorts(t *testing.T) {
 		if got := duckdbEndpoint(tt.endpoint); got != tt.want {
 			t.Fatalf("duckdbEndpoint(%+v) = %q, want %q", tt.endpoint, got, tt.want)
 		}
+	}
+}
+
+func TestEnsureCatalogResourcesGrantsOnlyRolePassword(t *testing.T) {
+	t.Parallel()
+
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{
+		corev1.AddToScheme,
+		rbacv1.AddToScheme,
+		corev1alpha1.AddToScheme,
+		cnpgv1.AddToScheme,
+	} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cluster := &cnpgv1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "catalog", Namespace: "team-a"},
+		Spec: cnpgv1.ClusterSpec{
+			ServiceAccountName: "catalog-runner",
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).Build()
+	instance := &corev1alpha1.Instance{
+		TypeMeta: metav1.TypeMeta{
+			APIVersion: corev1alpha1.GroupVersion.String(),
+			Kind:       "Instance",
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "analytics",
+			Namespace: "team-a",
+			UID:       "lake-instance",
+		},
+	}
+	ctx := controller.NewContext(t.Context(), cl, instance, "ducklake")
+	desired := &desiredLake{
+		cluster:  "catalog",
+		database: "ducklake_analytics",
+		role:     "ducklake_role_analytics",
+	}
+
+	if err := ensureCatalogResources(ctx, desired); err != nil {
+		t.Fatal(err)
+	}
+
+	name := catalogSecretAccessName(instance.Name)
+	access := &rbacv1.Role{}
+	if err := cl.Get(t.Context(), client.ObjectKey{
+		Namespace: instance.Namespace,
+		Name:      name,
+	}, access); err != nil {
+		t.Fatal(err)
+	}
+	if len(access.Rules) != 1 ||
+		len(access.Rules[0].ResourceNames) != 1 ||
+		access.Rules[0].ResourceNames[0] != rolePasswordSecretName(instance.Name) {
+		t.Fatalf("unexpected catalog Secret access: %+v", access.Rules)
+	}
+
+	binding := &rbacv1.RoleBinding{}
+	if err := cl.Get(t.Context(), client.ObjectKey{
+		Namespace: instance.Namespace,
+		Name:      name,
+	}, binding); err != nil {
+		t.Fatal(err)
+	}
+	if len(binding.Subjects) != 1 ||
+		binding.Subjects[0].Name != cluster.GetServiceAccountName() {
+		t.Fatalf("unexpected catalog role binding: %+v", binding.Subjects)
+	}
+}
+
+func TestProviderRegistersCatalogAccessRBACScheme(t *testing.T) {
+	t.Parallel()
+
+	scheme := runtime.NewScheme()
+	for _, add := range New().SchemeFuncs {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := scheme.ObjectKinds(&rbacv1.Role{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := scheme.ObjectKinds(&rbacv1.RoleBinding{}); err != nil {
+		t.Fatal(err)
 	}
 }
 

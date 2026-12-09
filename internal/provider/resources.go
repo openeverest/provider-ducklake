@@ -14,6 +14,7 @@ import (
 	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -310,6 +311,10 @@ func ensureCatalogResources(c *controller.Context, desired *desiredLake) error {
 		}
 	}
 
+	if err := applyCatalogSecretAccess(c, desired, passwordSecret); err != nil {
+		return err
+	}
+
 	role := &cnpgv1.DatabaseRole{
 		ObjectMeta: c.ObjectMeta(roleResourceName(c.Name())),
 		Spec: cnpgv1.DatabaseRoleSpec{
@@ -339,6 +344,49 @@ func ensureCatalogResources(c *controller.Context, desired *desiredLake) error {
 	}
 	if err := c.Apply(database); err != nil {
 		return fmt.Errorf("apply catalog database: %w", err)
+	}
+	return nil
+}
+
+func applyCatalogSecretAccess(
+	c *controller.Context,
+	desired *desiredLake,
+	secretName string,
+) error {
+	cluster := &cnpgv1.Cluster{}
+	if err := c.Get(cluster, desired.cluster); err != nil {
+		return fmt.Errorf("get catalog cluster %q: %w", desired.cluster, err)
+	}
+
+	name := catalogSecretAccessName(c.Name())
+	role := &rbacv1.Role{
+		ObjectMeta: c.ObjectMeta(name),
+		Rules: []rbacv1.PolicyRule{{
+			APIGroups:     []string{""},
+			Resources:     []string{"secrets"},
+			ResourceNames: []string{secretName},
+			Verbs:         []string{"get", "watch"},
+		}},
+	}
+	if err := c.Apply(role); err != nil {
+		return fmt.Errorf("apply catalog role password access: %w", err)
+	}
+
+	binding := &rbacv1.RoleBinding{
+		ObjectMeta: c.ObjectMeta(name),
+		RoleRef: rbacv1.RoleRef{
+			APIGroup: rbacv1.GroupName,
+			Kind:     "Role",
+			Name:     name,
+		},
+		Subjects: []rbacv1.Subject{{
+			Kind:      "ServiceAccount",
+			Name:      cluster.GetServiceAccountName(),
+			Namespace: c.Namespace(),
+		}},
+	}
+	if err := c.Apply(binding); err != nil {
+		return fmt.Errorf("apply catalog role password binding: %w", err)
 	}
 	return nil
 }
@@ -699,7 +747,10 @@ func reclaimDatabase(retain bool) cnpgv1.DatabaseReclaimPolicy {
 	return cnpgv1.DatabaseReclaimDelete
 }
 
-func roleResourceName(name string) string       { return name + "-catalog-role" }
+func roleResourceName(name string) string { return name + "-catalog-role" }
+func catalogSecretAccessName(name string) string {
+	return boundedName(name, "-catalog-secret")
+}
 func databaseResourceName(name string) string   { return name + "-catalog" }
 func rolePasswordSecretName(name string) string { return name + "-catalog-password" }
 func runtimeSecretName(name string) string      { return name + "-ducklake-runtime" }
