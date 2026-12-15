@@ -356,7 +356,6 @@ func latestOperationObservation(
 	jobs := &batchv1.JobList{}
 	if err := c.List(jobs,
 		client.InNamespace(c.Namespace()),
-		client.Limit(4),
 		client.MatchingLabels{
 			operationLabelInstance: c.Name(),
 			operationLabelType:     operation,
@@ -389,7 +388,6 @@ func latestOperationObservation(
 		pods := &corev1.PodList{}
 		if err := c.List(pods,
 			client.InNamespace(c.Namespace()),
-			client.Limit(4),
 			client.MatchingLabels{"job-name": job.Name},
 		); err != nil {
 			return operationObservation{}, err

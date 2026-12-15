@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -10,12 +11,43 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
 	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
 	"github.com/openeverest/provider-ducklake/definition"
 )
+
+type limitedListClient struct {
+	client.Client
+}
+
+func (c limitedListClient) List(
+	ctx context.Context,
+	list client.ObjectList,
+	opts ...client.ListOption,
+) error {
+	if err := c.Client.List(ctx, list, opts...); err != nil {
+		return err
+	}
+	options := (&client.ListOptions{}).ApplyOptions(opts)
+	if options.Limit <= 0 {
+		return nil
+	}
+	limit := int(options.Limit)
+	switch typed := list.(type) {
+	case *batchv1.JobList:
+		if len(typed.Items) > limit {
+			typed.Items = typed.Items[:limit]
+		}
+	case *corev1.PodList:
+		if len(typed.Items) > limit {
+			typed.Items = typed.Items[:limit]
+		}
+	}
+	return nil
+}
 
 func TestInventoryStatusPublishesBoundedStaleReport(t *testing.T) {
 	t.Parallel()
@@ -119,6 +151,196 @@ func TestInventoryStatusPublishesBoundedStaleReport(t *testing.T) {
 		if got := details[key]; got != want {
 			t.Fatalf("%s = %q, want %q", key, got, want)
 		}
+	}
+}
+
+func TestLatestInventoryObservationFindsReportBeyondInitialResults(t *testing.T) {
+	t.Parallel()
+
+	desired := inventoryTestDesired()
+	revision := inventoryRevision(desired)
+	labels := operationLabels(desired.instanceName, operationInventory, revision)
+	now := time.Now().UTC().Truncate(time.Second)
+	objects := make([]runtime.Object, 0, 6)
+	for i := 0; i < 5; i++ {
+		objects = append(objects, &batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              "analytics-inventory-" + string(rune('a'+i)),
+				Namespace:         "team-a",
+				Labels:            labels,
+				CreationTimestamp: metav1.NewTime(now.Add(time.Duration(i) * time.Minute)),
+			},
+			Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{
+				Type:   batchv1.JobFailed,
+				Status: corev1.ConditionTrue,
+			}}},
+		})
+	}
+	message, err := json.Marshal(inventoryReport{
+		Kind:       operationInventory,
+		Revision:   revision,
+		ObservedAt: now.Format(time.RFC3339),
+		Tables:     17,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "analytics-inventory-f",
+			Namespace:         "team-a",
+			Labels:            labels,
+			CreationTimestamp: metav1.NewTime(now.Add(5 * time.Minute)),
+		},
+		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{
+			Type:               batchv1.JobComplete,
+			Status:             corev1.ConditionTrue,
+			LastTransitionTime: metav1.NewTime(now.Add(5 * time.Minute)),
+		}}},
+	}
+	objects = append(objects, latest)
+	for i := 0; i < 5; i++ {
+		objects = append(objects, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      latest.Name + "-unreported-" + string(rune('a'+i)),
+				Namespace: latest.Namespace,
+				Labels:    map[string]string{"job-name": latest.Name},
+			},
+		})
+	}
+	objects = append(objects, &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      latest.Name + "-reported",
+			Namespace: latest.Namespace,
+			Labels:    map[string]string{"job-name": latest.Name},
+		},
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+				Message: string(message),
+			}},
+		}}},
+	})
+
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{
+		batchv1.AddToScheme, corev1.AddToScheme,
+	} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := controller.NewContext(
+		t.Context(),
+		limitedListClient{Client: fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithRuntimeObjects(objects...).
+			Build()},
+		&corev1alpha1.Instance{ObjectMeta: metav1.ObjectMeta{
+			Name: desired.instanceName, Namespace: latest.Namespace,
+		}},
+		"ducklake",
+	)
+
+	observation, err := latestInventoryObservation(ctx, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, ok := observation.Report.(*inventoryReport)
+	if !ok || report.Tables != 17 {
+		t.Fatalf("observation = %+v, report = %#v", observation, observation.Report)
+	}
+}
+
+func TestCompatibleMaintenanceReportLooksBeyondInitialResults(t *testing.T) {
+	t.Parallel()
+
+	desired := inventoryTestDesired()
+	desired.parameters.Operations.Maintenance = definition.MaintenanceSpec{
+		Mode:            maintenanceModeReport,
+		ExpireSnapshots: true,
+	}
+	floor := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	revision := maintenanceRevision(desired, floor)
+	labels := operationLabels(desired.instanceName, operationMaintenance, revision)
+	objects := make([]runtime.Object, 0, 7)
+	for i := 0; i < 5; i++ {
+		objects = append(objects, &batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "analytics-maintenance-" + string(rune('a'+i)),
+				Namespace: "team-a",
+				Labels:    labels,
+			},
+		})
+	}
+	compatible := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "analytics-maintenance-f",
+			Namespace: "team-a",
+			Labels:    labels,
+		},
+		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{
+			Type:   batchv1.JobComplete,
+			Status: corev1.ConditionTrue,
+		}}},
+	}
+	objects = append(objects, compatible)
+	for i := 0; i < 5; i++ {
+		objects = append(objects, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      compatible.Name + "-unreported-" + string(rune('a'+i)),
+				Namespace: compatible.Namespace,
+				Labels:    map[string]string{"job-name": compatible.Name},
+			},
+		})
+	}
+	message, err := json.Marshal(maintenanceReport{
+		Kind:     operationMaintenance,
+		Revision: revision,
+		Mode:     maintenanceModeReport,
+		State:    "succeeded",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects = append(objects, &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      compatible.Name + "-reported",
+			Namespace: compatible.Namespace,
+			Labels:    map[string]string{"job-name": compatible.Name},
+		},
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+				Message: string(message),
+			}},
+		}}},
+	})
+
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{
+		batchv1.AddToScheme, corev1.AddToScheme,
+	} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := controller.NewContext(
+		t.Context(),
+		limitedListClient{Client: fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithRuntimeObjects(objects...).
+			Build()},
+		&corev1alpha1.Instance{ObjectMeta: metav1.ObjectMeta{
+			Name: desired.instanceName, Namespace: compatible.Namespace,
+		}},
+		"ducklake",
+	)
+
+	compatibleReport, err := compatibleMaintenanceReport(ctx, desired, floor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !compatibleReport {
+		t.Fatal("compatible report was not found beyond the initial Job and Pod results")
 	}
 }
 
