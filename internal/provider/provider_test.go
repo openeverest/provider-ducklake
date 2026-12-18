@@ -16,6 +16,7 @@ import (
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
+	commonv1alpha1 "github.com/openeverest/openeverest/v2/api/common/v1alpha1"
 	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
 	"github.com/openeverest/openeverest/v2/backupstorageclasses"
 	s3class "github.com/openeverest/openeverest/v2/backupstorageclasses/s3"
@@ -805,6 +806,12 @@ func TestReferenceIndexMapsOnlyAffectedInstances(t *testing.T) {
 	assertRequests(p.enqueueReferencedStorage(t.Context(), &backupv1alpha1.BackupStorage{
 		ObjectMeta: metav1.ObjectMeta{Name: "unrelated", Namespace: "team-a"},
 	}))
+	assertRequests(p.enqueueRestoreTarget(t.Context(), &backupv1alpha1.Restore{
+		ObjectMeta: metav1.ObjectMeta{Name: "analytics-restore", Namespace: "team-a"},
+		Spec: backupv1alpha1.RestoreSpec{
+			InstanceRef: commonv1alpha1.ObjectRef{Name: "analytics"},
+		},
+	}), "analytics")
 
 	p.references.forget(analyticsContext)
 	assertRequests(p.enqueueReferencedSecret(t.Context(), &corev1.Secret{
