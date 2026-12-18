@@ -67,6 +67,10 @@ func New() *Provider {
 				handler.EnqueueRequestsFromMapFunc(p.enqueueReferencedStorage),
 			),
 			controller.WatchExternal(
+				&backupv1alpha1.Restore{},
+				handler.EnqueueRequestsFromMapFunc(p.enqueueRestoreTarget),
+			),
+			controller.WatchExternal(
 				&corev1.Secret{},
 				handler.EnqueueRequestsFromMapFunc(p.enqueueReferencedSecret),
 			),
@@ -219,6 +223,19 @@ func (p *Provider) enqueueReferencedCluster(_ context.Context, obj client.Object
 
 func (p *Provider) enqueueReferencedStorage(_ context.Context, obj client.Object) []reconcile.Request {
 	return p.references.requestsForStorage(objectKey(obj))
+}
+
+func (p *Provider) enqueueRestoreTarget(_ context.Context, obj client.Object) []reconcile.Request {
+	restore, ok := obj.(*backupv1alpha1.Restore)
+	if !ok || restore.Spec.InstanceRef.Name == "" {
+		return nil
+	}
+	return []reconcile.Request{{
+		NamespacedName: client.ObjectKey{
+			Namespace: restore.Namespace,
+			Name:      restore.Spec.InstanceRef.Name,
+		},
+	}}
 }
 
 func (p *Provider) enqueueReferencedSecret(_ context.Context, obj client.Object) []reconcile.Request {
