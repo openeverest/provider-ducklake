@@ -30,12 +30,12 @@
     - patch
 - apiGroups:
     - apiextensions.k8s.io
+  resourceNames:
+    - providers.core.openeverest.io
   resources:
     - customresourcedefinitions
   verbs:
     - get
-    - list
-    - watch
 - apiGroups:
     - backup.openeverest.io
   resources:
@@ -142,10 +142,11 @@
     - watch
 - apiGroups:
     - core.openeverest.io
+  resourceNames:
+    - ducklake
   resources:
     - providers/status
   verbs:
-    - get
     - patch
 - apiGroups:
     - postgresql.cnpg.io
