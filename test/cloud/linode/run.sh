@@ -32,19 +32,22 @@ api() {
 delete_with_retry() {
 	local path="$1"
 	local attempt
+	local response
 	local status
 	for attempt in $(seq 1 20); do
-		if api DELETE "$path" >/dev/null 2>&1; then
-			return 0
-		fi
-		status="$(curl -sS -o /dev/null -w '%{http_code}' \
+		response="$(curl -sS -w $'\n%{http_code}' -X DELETE \
 			-H "Authorization: Bearer ${LINODE_TOKEN}" \
 			"https://api.linode.com/v4${path}")"
-		if [[ "$status" == "404" ]]; then
+		status="${response##*$'\n'}"
+		if [[ "$status" =~ ^2 ]] ||
+			jq -e 'any(.errors[]?; (.reason | ascii_downcase | contains("not found")))' \
+				<<<"${response%$'\n'*}" >/dev/null 2>&1; then
 			return 0
 		fi
 		sleep 2
 	done
+	jq -r '.errors[]?.reason // empty' <<<"${response%$'\n'*}" |
+		sed 's/^/Object Storage cleanup rejected: /' >&2
 	return 1
 }
 
@@ -57,48 +60,21 @@ cleanup() {
 	if "${docker_cmd[@]}" network inspect "$network" >/dev/null 2>&1; then
 		if [[ -n "${access_key:-}" && -n "${secret_key:-}" && -n "${endpoint:-}" ]]; then
 			"${docker_cmd[@]}" run --rm --network "$network" \
-				-e MC_HOST_ducklake="https://${access_key}:${secret_key}@${endpoint}" \
-				minio/mc:RELEASE.2025-02-08T19-14-21Z \
-				rm --recursive --force "ducklake/${bucket}" >/dev/null 2>&1
+				-e AWS_ACCESS_KEY_ID="$access_key" \
+				-e AWS_SECRET_ACCESS_KEY="$secret_key" \
+				-e AWS_DEFAULT_REGION="$region" \
+				public.ecr.aws/aws-cli/aws-cli@sha256:e07188145126632ca45119edb68b75d58d1892d208eb5700b3ac669c1f0b5991 \
+				s3 rm "s3://${bucket}" --recursive \
+				--endpoint-url "https://${endpoint}" >/dev/null 2>&1
 		fi
 		"${docker_cmd[@]}" rm -f "$catalog" "$restored" >/dev/null 2>&1
 		"${docker_cmd[@]}" network rm "$network" >/dev/null 2>&1
 	fi
 	if $created_key; then
-		delete_with_retry "/object-storage/keys/${key_id}" || true
+		delete_with_retry "/object-storage/keys/${key_id}" || cleanup_failed=1
 	fi
 	if $created_bucket; then
-		delete_with_retry "/object-storage/buckets/${region}/${bucket}" || true
-	fi
-	if $created_key || $created_bucket; then
-		for attempt in $(seq 1 90); do
-			key_present=false
-			bucket_present=false
-			if $created_key &&
-				api GET "/object-storage/keys?page_size=500" |
-					jq -e --arg label "$bucket-rw" \
-						'any(.data[]; .label == $label)' >/dev/null; then
-				key_present=true
-			fi
-			if $created_bucket &&
-				api GET "/object-storage/buckets?page_size=500" |
-					jq -e --arg label "$bucket" \
-						'any(.data[]; .label == $label)' >/dev/null; then
-				bucket_present=true
-			fi
-			if ! $key_present && ! $bucket_present; then
-				break
-			fi
-			sleep 3
-		done
-		if $key_present; then
-			echo "Object Storage key cleanup did not converge" >&2
-			cleanup_failed=1
-		fi
-		if $bucket_present; then
-			echo "Object Storage bucket cleanup did not converge" >&2
-			cleanup_failed=1
-		fi
+		delete_with_retry "/object-storage/buckets/${region}/${bucket}" || cleanup_failed=1
 	fi
 	rm -rf "$work"
 	if (( status == 0 && cleanup_failed != 0 )); then
