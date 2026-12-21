@@ -1,0 +1,36 @@
+name: Linode Object Storage conformance
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: Linode Object Storage region
+        required: true
+        default: us-ord
+
+permissions:
+  contents: read
+
+jobs:
+  certify:
+    name: DuckLake on Linode Object Storage
+    runs-on: ubuntu-latest
+    environment: duckdb-cloud-conformance
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Run cloud certification
+        env:
+          LINODE_TOKEN: ${{ secrets.LINODE_OBJECT_STORAGE_TOKEN }}
+          LINODE_OBJECT_STORAGE_REGION: ${{ inputs.region }}
+        run: make test-cloud-linode
+
+      - name: Upload sanitized evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linode-object-storage-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .conformance-evidence/linode
+          if-no-files-found: error
+          retention-days: 30

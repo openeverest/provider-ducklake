@@ -366,6 +366,9 @@ func TestResolveStorageBackend(t *testing.T) {
 		{name: "derive certified minio", impl: s3class.ImplementationMinIO, version: minIOCertifiedRelease, want: backendMinIO},
 		{name: "future minio release remains unknown", impl: s3class.ImplementationMinIO, version: "RELEASE.2099-01-01T00-00-00Z", want: backendMinIO},
 		{name: "version on aws", impl: s3class.ImplementationAWS, version: minIOCertifiedRelease, wantErr: true},
+		{name: "identify linode generic endpoint", explicit: backendLinode, impl: s3class.ImplementationOther, want: backendLinode},
+		{name: "identify certified linode region", explicit: backendLinode, version: linodeCertifiedRegion, impl: s3class.ImplementationOther, want: backendLinode},
+		{name: "future linode region remains unknown", explicit: backendLinode, version: "future-region", impl: s3class.ImplementationOther, want: backendLinode},
 		{name: "identify seaweedfs generic endpoint", explicit: backendSeaweedFS, impl: s3class.ImplementationOther, want: backendSeaweedFS},
 		{name: "conflicting implementation", explicit: backendMinIO, impl: s3class.ImplementationAWS, wantErr: true},
 		{name: "unknown override", explicit: "custom", impl: s3class.ImplementationOther, wantErr: true},
@@ -388,6 +391,49 @@ func TestResolveStorageBackend(t *testing.T) {
 				t.Fatalf("backend = %q, want %q", got.Name, tt.want)
 			}
 		})
+	}
+}
+
+func TestLinodeStorageCapabilitiesAreEvidenceBound(t *testing.T) {
+	t.Parallel()
+
+	got, err := resolveStorageBackend(
+		backendLinode,
+		linodeCertifiedRegion,
+		s3class.Parameters{Implementation: s3class.ImplementationOther},
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uncertified, err := resolveStorageBackend(
+		backendLinode,
+		"future-region",
+		s3class.Parameters{Implementation: s3class.ImplementationOther},
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uncertified.BasicOperations != capabilityUnknown ||
+		uncertified.Recovery != capabilityUnknown {
+		t.Fatalf("uncertified Linode region inherited capabilities: %#v", uncertified)
+	}
+	for _, capability := range []struct {
+		name string
+		got  capability
+		want capability
+	}{
+		{name: "basic operations", got: got.BasicOperations, want: capabilityVerified},
+		{name: "TLS path style", got: got.TLSPathStyle, want: capabilityVerified},
+		{name: "concurrent I/O", got: got.ConcurrentIO, want: capabilityVerified},
+		{name: "recovery", got: got.Recovery, want: capabilityVerified},
+		{name: "prefix isolation", got: got.PrefixIsolation, want: capabilityUnknown},
+		{name: "scoped credentials", got: got.ScopedCredentials, want: capabilityUnknown},
+	} {
+		if capability.got != capability.want {
+			t.Errorf("%s = %q, want %q", capability.name, capability.got, capability.want)
+		}
 	}
 }
 

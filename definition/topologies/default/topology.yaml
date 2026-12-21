@@ -120,6 +120,8 @@ ui:
                     value: "ceph"
                   - label: "GCS S3 interoperability"
                     value: "gcs"
+                  - label: "Linode Object Storage"
+                    value: "linode"
                   - label: "SeaweedFS"
                     value: "seaweedfs"
                   - label: "Other S3-compatible"

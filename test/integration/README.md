@@ -14,6 +14,10 @@ writes, prefix separation, and parallel reads. The `minio/` suite is the
 production-backend increment: it verifies the certified MinIO version floor
 with custom-CA HTTPS, path-style addressing, lifecycle, versioning/delete
 markers, policy-scoped credentials, concurrency, and retained-object recovery.
+The storage suite also migrates a DuckLake catalog from DuckDB 1.4.4 to 1.5.6
+and proves backup-based rollback from a pre-migration catalog snapshot. The
+manual `cloud/linode/` suite repeats the format transition against a real
+Linode Object Storage bucket and restores into a second PostgreSQL catalog.
 Together they provide the repeatable evidence for capabilities marked
 `verified` in the backend matrix.
 
@@ -30,6 +34,7 @@ test/
       ...
     storage/                   # Real S3-compatible backend conformance
     minio/                     # Pinned, TLS-enabled MinIO certification
+    ../cloud/linode/            # Manual real-cloud Linode certification
 ```
 
 Each suite is a directory containing one `chainsaw-test.yaml` plus the
@@ -71,6 +76,7 @@ make test-integration        # all suites
 make test-integration-core   # just the core suite
 make test-integration-storage # just the storage conformance suite
 make test-integration-minio   # MinIO production-backend conformance
+make test-cloud-linode        # real-cloud Linode certification (manual)
 ```
 
 ## Running in CI

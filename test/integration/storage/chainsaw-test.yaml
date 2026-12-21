@@ -144,3 +144,77 @@ spec:
             for:
               condition:
                 name: Complete
+
+    - name: write-lake-with-old-duckdb-minor
+      try:
+        - apply:
+            file: 50-compatibility-old-write.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: ducklake-compatibility-old-write
+            for:
+              condition:
+                name: Complete
+
+    - name: snapshot-old-catalog-for-rollback
+      try:
+        - apply:
+            file: 50-compatibility-old-snapshot.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: ducklake-compatibility-old-snapshot
+            for:
+              condition:
+                name: Complete
+
+    - name: upgrade-duckdb-minor-migrate-and-read-existing-lake
+      try:
+        - apply:
+            file: 51-compatibility-new-read-write.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: ducklake-compatibility-new-read-write
+            for:
+              condition:
+                name: Complete
+
+    - name: rollback-duckdb-minor-from-catalog-snapshot
+      try:
+        - apply:
+            file: 52-compatibility-old-rollback.yaml
+        - wait:
+            apiVersion: batch/v1
+            kind: Job
+            name: ducklake-compatibility-old-rollback
+            for:
+              condition:
+                name: Complete
+
+    - name: capture-compatibility-evidence
+      try:
+        - script:
+            content: |
+              set -eu
+              evidence="$PROVIDER_ROOT_PATH/.conformance-evidence/compatibility"
+              run_dir="$evidence/${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-${NAMESPACE}"
+              mkdir -p "$run_dir"
+              {
+                echo "schema=openeverest-ducklake-compatibility-evidence/v1"
+                echo "git_commit=$(git -C "$PROVIDER_ROOT_PATH" rev-parse HEAD)"
+                echo "old_duckdb_version=1.4.4"
+                echo "new_duckdb_version=1.5.6"
+                echo "old_write=passed"
+                echo "old_catalog_snapshot=passed"
+                echo "forward_read_write=passed"
+                echo "snapshot_rollback_read=passed"
+                echo "result=success"
+                echo "captured_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              } > "$run_dir/metadata.env"
+              kubectl -n "$NAMESPACE" get jobs \
+                ducklake-compatibility-old-write \
+                ducklake-compatibility-new-read-write \
+                ducklake-compatibility-old-rollback \
+                -o wide > "$run_dir/jobs.txt"
