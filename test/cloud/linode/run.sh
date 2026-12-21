@@ -46,8 +46,6 @@ delete_with_retry() {
 		fi
 		sleep 2
 	done
-	jq -r '.errors[]?.reason // empty' <<<"${response%$'\n'*}" |
-		sed 's/^/Object Storage cleanup rejected: /' >&2
 	return 1
 }
 
