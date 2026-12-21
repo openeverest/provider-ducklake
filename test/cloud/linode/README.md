@@ -31,6 +31,12 @@ It records sanitized evidence under `.conformance-evidence/linode`. The
 evidence contains component versions and check results, never bucket names,
 endpoints, credentials, catalog contents or account identifiers.
 
+The Phase 3 cross-cluster recovery evidence is recorded separately in
+[`evidence/cross-cluster-2026-12-21.json`](evidence/cross-cluster-2026-12-21.json).
+That drill imported the catalog Backup into an independent OpenEverest
+cluster, restored a new DuckLake Instance against retained Linode Object
+Storage data, and verified the table and checksum from a read-only endpoint.
+
 ## Claim boundary
 
 Passing this suite verifies basic TLS lifecycle, concurrent reads, and
