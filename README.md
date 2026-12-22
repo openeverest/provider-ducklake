@@ -7,6 +7,7 @@ OpenEverest `Instance`.
 
 | provider-ducklake | OpenEverest contract | DuckDB | Kubernetes |
 | --- | --- | --- | --- |
+| `0.2.x` | `2.0.0-alpha.2` | `1.5.6` | `1.32` - `1.37` |
 | `0.1.x` | `2.0.0-alpha.1` | `1.5.6` | `1.32` - `1.37` |
 
 Each chart also names the OpenEverest it is built for, in the
