@@ -263,6 +263,7 @@ probe exists in this repository.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | AWS S3 | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
 | **MinIO == RELEASE.2025-04-22T22-12-26Z** | verified | verified with custom CA | verified | verified | verified only with operator attestation | verified for externally provisioned Secrets | verified only with operator attestation that rules are safe | verified for retained objects only with operator attestation |
+| **Linode Object Storage region `us-ord`** | verified | verified with path style over TLS | unknown | verified | unknown | unknown | unknown | verified for retained objects |
 | Ceph | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
 | GCS S3 interoperability | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
 | SeaweedFS | verified | unknown | verified | verified | unknown | verified for externally provisioned Secrets | unknown | verified for retained objects |
@@ -281,6 +282,25 @@ provider accepts credentials from an operator-provisioned Secret but does not
 create users, buckets, policies, lifecycle rules, or IAM bindings. Production
 policy generation for AWS, an identity provider, or another MinIO control
 plane must remain in that system's reviewed infrastructure code.
+
+The Linode certification is a manual cloud run that creates a throwaway
+bucket and bucket-limited key, writes with DuckDB 1.4.4, migrates the catalog
+and extends the same lake with DuckDB 1.5.6, restores the pre-upgrade catalog
+into a second PostgreSQL service, and proves old-reader rollback from that
+snapshot plus concurrent 1.5.6 reads. It runs over the region endpoint with
+path-style TLS. It does **not** certify a prefix-scoped identity: the key is
+limited to the test bucket, so per-prefix IAM isolation remains unknown.
+Declare `storage.backend: linode` and `storage.backendVersion: us-ord` to
+select these capabilities. Other Linode regions remain unknown until separately
+certified.
+
+The 1.4.4 → 1.5.6 transition is forward migration, not direct downgrade
+compatibility. Catalog version `0.3` is migrated to `1.0` with
+`AUTOMATIC_MIGRATION=true`; DuckDB 1.4.4 cannot read the migrated catalog.
+Rollback requires a PostgreSQL backup taken before migration, restored into a
+new catalog, while all object data referenced by that snapshot remains
+retained. The new-version rows written after the snapshot are not visible to
+the restored old reader.
 
 Lifecycle certification means only that the provider neither reads nor
 manages lifecycle rules, and a trusted operator has attested that bucket rules
@@ -443,9 +463,16 @@ credential rotation: the provider updates all material atomically in
 Kubernetes, but it cannot keep a retired catalog password or object credential
 valid in an external system.
 
+The repeatable format-transition suite writes a lake with DuckDB 1.4.4, takes
+a pre-migration catalog snapshot, explicitly migrates to DuckDB 1.5.6, writes
+new data, and then restores the snapshot and reads the original state with
+1.4.4. This proves a backup-based rollback path. It does not promise direct
+old-reader compatibility after the catalog migration.
+
 ## Explicit non-certification
 
-This increment certifies one local, single-node, exactly pinned MinIO release.
+This increment certifies one local, single-node, exactly pinned MinIO release
+and the Linode Object Storage capabilities named above.
 The following remain unknown and are not promised: AWS S3,
 Ceph, GCS S3 interoperability, generic `other` endpoints, MinIO clusters using
 distributed/erasure deployment, MinIO over virtual-host-style URLs, STS or

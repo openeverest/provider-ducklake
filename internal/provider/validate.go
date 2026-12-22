@@ -51,7 +51,10 @@ func (p *Provider) Validate(in controller.ValidationInput) controller.Validation
 		errs = append(errs, field.NotSupported(
 			parametersPath.Child("storage", "backend"),
 			params.Storage.Backend,
-			[]string{backendAWS, backendMinIO, backendCeph, backendGCS, backendSeaweedFS, backendOther},
+			[]string{
+				backendAWS, backendMinIO, backendCeph, backendGCS,
+				backendLinode, backendSeaweedFS, backendOther,
+			},
 		))
 	}
 	if params.Storage.CredentialClass != "" && !validStorageCredentialClass(storageCredentialClass(params.Storage.CredentialClass)) {

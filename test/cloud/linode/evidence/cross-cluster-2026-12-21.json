@@ -1,0 +1,44 @@
+{
+  "schema": "openeverest-ducklake-cross-cluster-dr/v1",
+  "result": "success",
+  "executedAt": "2026-12-21T22:55:23Z",
+  "sourceContextAlias": "ctx-source",
+  "recoveryContextAlias": "ctx-recovery",
+  "openEverestVersion": "2.0.0-alpha.2",
+  "providerVersion": "0.1.2-candidate-534a73d",
+  "providerCandidateCommit": "534a73d8a5a4e318f180309df03f925720168546",
+  "pluginVersion": "0.1.4",
+  "duckdbVersion": "1.5.6",
+  "catalogProvider": "provider-cloudnative-pg",
+  "catalogProviderVersion": "0.5.0-candidate-d159ce3",
+  "catalogProviderCandidateCommit": "d159ce385dc7087b79f9c2c9f22fa306e866921e",
+  "catalogBackupClass": "cnpg-barman-plugin",
+  "storageBackend": "linode-object-storage",
+  "storageBackendVersion": "us-ord",
+  "sourcePitrWindow": {
+    "oldest": "2026-12-21T22:49:36Z",
+    "latest": "2026-12-21T22:49:36Z"
+  },
+  "recoveryPoint": "2026-12-21T22:49:36Z",
+  "importedBackupDigest": "sha256:02361003bb091f06feff1ab69dfe62c29a27a0f9e932a7323ad7ccad00a29714",
+  "verification": {
+    "expectedTables": 1,
+    "observedTables": 1,
+    "expectedRows": 3,
+    "observedRows": 3,
+    "applicationChecksum": "sha256:0ad623bdc9db7ba91637a36b2c46eec578c91ac1525dfbb496380daeeceddf40",
+    "retainedObjectRead": "passed",
+    "sourceRead": "passed"
+  },
+  "timing": {
+    "startedAt": "2026-12-21T22:50:05Z",
+    "readyAt": "2026-12-21T22:53:35Z",
+    "verifiedAt": "2026-12-21T22:54:26Z",
+    "rtoSeconds": 210,
+    "rpoSeconds": 0
+  },
+  "artifactHashes": {
+    "runbook": "sha256:8b1db9201b48eeb6061feed57ef6db33b55e4b76b3f83d57036a572f7a4f8a81",
+    "sanitizedManifests": "sha256:15ee08b49b59e07a401344c7cb012881db24576af58cc15ccda4d46d23de503c"
+  }
+}

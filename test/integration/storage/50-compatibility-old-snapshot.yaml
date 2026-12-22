@@ -1,0 +1,35 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ducklake-compatibility-old-snapshot
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: snapshot
+          image: postgres:17-alpine
+          command: [sh, -ec]
+          args:
+            - |
+              PGPASSWORD="$POSTGRES_PASSWORD" createdb \
+                -h ducklake-catalog -U postgres ducklake_rollback
+              PGPASSWORD="$POSTGRES_PASSWORD" pg_dump \
+                -h ducklake-catalog -U postgres -d ducklake --format=custom \
+                --file=/work/catalog.dump
+              PGPASSWORD="$POSTGRES_PASSWORD" pg_restore \
+                -h ducklake-catalog -U postgres -d ducklake_rollback \
+                --no-owner --no-privileges /work/catalog.dump
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ducklake-catalog-credentials
+                  key: POSTGRES_PASSWORD
+          volumeMounts:
+            - name: work
+              mountPath: /work
+      volumes:
+        - name: work
+          emptyDir: {}

@@ -1,0 +1,49 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ducklake-compatibility-old-write
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: old-duckdb
+          image: provider-ducklake-test-duckdb:1.4.4
+          command: [sh, -ec]
+          args:
+            - |
+              duckdb -bail -c "
+                LOAD httpfs;
+                LOAD postgres;
+                LOAD ducklake;
+                CREATE SECRET catalog_secret (
+                  TYPE postgres, HOST 'ducklake-catalog', PORT 5432,
+                  DATABASE 'ducklake', USER 'postgres',
+                  PASSWORD 'ducklake-catalog-password'
+                );
+                CREATE SECRET storage_secret (
+                  TYPE s3, KEY_ID getenv('S3_ACCESS_KEY_ID'),
+                  SECRET getenv('S3_SECRET_ACCESS_KEY'),
+                  REGION 'us-east-1', ENDPOINT 'seaweedfs:8333',
+                  URL_STYLE 'path', USE_SSL false
+                );
+                ATTACH 'ducklake:postgres:' AS lake (
+                  DATA_PATH 's3://backups/provider-conformance/compatibility/',
+                  META_SECRET 'catalog_secret',
+                  METADATA_SCHEMA 'ducklake_compatibility'
+                );
+                CREATE TABLE lake.compatibility_probe AS
+                  SELECT 1::BIGINT AS sequence, 144::BIGINT AS version_minor;
+              "
+          env:
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: seaweedfs-credentials
+                  key: AWS_ACCESS_KEY_ID
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: seaweedfs-credentials
+                  key: AWS_SECRET_ACCESS_KEY

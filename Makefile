@@ -22,6 +22,10 @@ K3D_CLUSTER_NAME ?= provider-ducklake-test
 MINIO_TEST_DUCKDB_IMG ?= provider-ducklake-test-duckdb:1.5.6
 MINIO_TEST_MINIO_IMG ?= provider-ducklake-test-minio:RELEASE.2025-04-22T22-12-26Z
 MINIO_TEST_MC_IMG ?= provider-ducklake-test-mc:RELEASE.2025-02-08T19-14-21Z
+COMPAT_DUCKDB_OLD_VERSION ?= 1.4.4
+COMPAT_DUCKDB_NEW_VERSION ?= 1.5.6
+COMPAT_DUCKDB_OLD_IMG ?= provider-ducklake-test-duckdb:1.4.4
+COMPAT_DUCKDB_NEW_IMG ?= provider-ducklake-test-duckdb:1.5.6
 
 # controller-gen version
 CONTROLLER_TOOLS_VERSION ?= v0.18.0
@@ -174,8 +178,19 @@ test-integration-core: ## Run core integration tests.
 	mkdir -p .conformance-evidence
 	. ./test/vars.sh && chainsaw test --config ./test/integration/.chainsaw.yaml ./test/integration/core
 
+.PHONY: build-compat-test-images
+build-compat-test-images: ## Build the old/new DuckDB images for format compatibility tests.
+	$(CONTAINER_TOOL) build -f test/integration/storage/Dockerfile.duckdb-compat \
+		--build-arg DUCKDB_VERSION=$(COMPAT_DUCKDB_OLD_VERSION) -t $(COMPAT_DUCKDB_OLD_IMG) .
+	$(CONTAINER_TOOL) build -f test/integration/storage/Dockerfile.duckdb-compat \
+		--build-arg DUCKDB_VERSION=$(COMPAT_DUCKDB_NEW_VERSION) -t $(COMPAT_DUCKDB_NEW_IMG) .
+
+.PHONY: load-compat-test-images
+load-compat-test-images: build-compat-test-images
+	k3d image import $(COMPAT_DUCKDB_OLD_IMG) $(COMPAT_DUCKDB_NEW_IMG) -c $(K3D_CLUSTER_NAME)
+
 .PHONY: test-integration-storage
-test-integration-storage: ## Run object-storage conformance tests.
+test-integration-storage: load-compat-test-images ## Run object-storage conformance tests.
 	mkdir -p .conformance-evidence
 	. ./test/vars.sh && chainsaw test --config ./test/integration/.chainsaw.yaml ./test/integration/storage
 
@@ -197,6 +212,10 @@ load-minio-test-images: build-minio-test-images
 test-integration-minio: load-minio-test-images ## Run MinIO production-backend conformance tests.
 	mkdir -p .conformance-evidence
 	. ./test/vars.sh && chainsaw test --config ./test/integration/.chainsaw.yaml ./test/integration/minio
+
+.PHONY: test-cloud-linode
+test-cloud-linode: ## Run the Linode Object Storage certification against a throwaway bucket.
+	./test/cloud/linode/run.sh
 
 .PHONY: load-image
 load-image: ## Import the provider image (IMG) into the k3d cluster.
