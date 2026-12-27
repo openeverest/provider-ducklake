@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"testing"
 
-	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
-	commonv1alpha1 "github.com/openeverest/openeverest/v2/api/common/v1alpha1"
-	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
-	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
+	backupv1alpha1 "github.com/openeverest/openeverest/api/v2/backup/v1alpha1"
+	commonv1alpha1 "github.com/openeverest/openeverest/api/v2/common/v1alpha1"
+	corev1alpha1 "github.com/openeverest/openeverest/api/v2/core/v1alpha1"
+	"github.com/openeverest/openeverest/provider-runtime/v2/controller"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -71,8 +71,7 @@ func TestProviderShipsRecoveryBackupClass(t *testing.T) {
 	}
 	class := classes[0]
 	if class.Name != "ducklake" ||
-		class.Spec.ProviderManaged == nil ||
-		!class.Spec.ProviderManaged.SupportsPITR {
+		!class.Spec.SupportsPITR() {
 		t.Fatalf("shipped BackupClass = %+v", class)
 	}
 }

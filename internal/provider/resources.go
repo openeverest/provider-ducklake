@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
-	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
-	"github.com/openeverest/openeverest/v2/backupstorageclasses"
-	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
+	corev1alpha1 "github.com/openeverest/openeverest/api/v2/core/v1alpha1"
+	"github.com/openeverest/openeverest/backupstorageclasses/v2"
+	"github.com/openeverest/openeverest/provider-runtime/v2/controller"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -21,6 +21,7 @@ import (
 
 	"github.com/openeverest/provider-ducklake/definition"
 	"github.com/openeverest/provider-ducklake/internal/common"
+	"github.com/openeverest/provider-ducklake/internal/openeverestcompat"
 )
 
 type desiredLake struct {
@@ -138,7 +139,7 @@ func resolveDesired(c *controller.Context) (*desiredLake, error) {
 	if err != nil {
 		return nil, err
 	}
-	s3, credentials, err := c.BackupStorageS3(storage)
+	s3, credentials, err := openeverestcompat.BackupStorageS3(c, storage)
 	if err != nil {
 		return nil, fmt.Errorf("decode BackupStorage %q: %w", params.Storage.Name, err)
 	}

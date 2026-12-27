@@ -18,7 +18,8 @@
 #       that setting of BackupStorage.spec.tls, None (the default) otherwise.
 #       Pass backupclasses.TLSSupport(<class>, <storage class>) to
 #       c.BackupStorageTLS, so the engine and the class agree.
-#   providerManaged.supportsPITR: advertise PITR capability to Restore validation.
+#   providerManaged.pitr: Supported when the engine does point-in-time recovery,
+#     None (the default) otherwise. Instance and Restore validation read it.
 #   providerManaged.limits: caps the runtime enforces against Instance.spec.backup.
 #     maxStorages, maxPITREnabledStorages, maxSchedulesPerStorage — unset means unlimited.
 #   providerManaged.pitrParametersSchema.openAPIV3Schema: Go type name (in this
@@ -51,6 +52,6 @@ providerManaged:
         maxPITREnabledStorages: 1
     pitrParametersSchema:
         openAPIV3Schema: DucklakePITRParameters
-    supportsPITR: true
+    pitr: Supported
 restoreParametersSchema:
     openAPIV3Schema: DucklakeRestoreParameters

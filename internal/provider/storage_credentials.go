@@ -3,7 +3,7 @@ package provider
 import (
 	"fmt"
 
-	s3class "github.com/openeverest/openeverest/v2/backupstorageclasses/s3"
+	s3class "github.com/openeverest/openeverest/backupstorageclasses/v2/s3"
 )
 
 type storageCredentialClass string

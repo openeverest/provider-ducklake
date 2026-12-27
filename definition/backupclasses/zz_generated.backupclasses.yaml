@@ -4,7 +4,7 @@ apiVersion: backup.openeverest.io/v1alpha1
 kind: BackupClass
 metadata:
   annotations:
-    openeverest.io/contract-version: 2.0.0-alpha.2
+    openeverest.io/contract-version: 2.0.0-alpha.2.next
     openeverest.io/provider-version: 0.2.0
   name: ducklake
 spec:
@@ -67,6 +67,7 @@ spec:
     limits:
       maxPITREnabledStorages: 1
       maxStorages: 1
+    pitr: Supported
     pitrParametersSchema:
       openAPIV3Schema:
         description: |-
@@ -75,7 +76,6 @@ spec:
         type: object
     providerRef:
       name: ducklake
-    supportsPITR: true
   restoreParametersSchema:
     openAPIV3Schema:
       description: |-
