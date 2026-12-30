@@ -151,7 +151,7 @@ func ensureDelegatedBackup(
 				manifest.CatalogInstance, backup.Spec.StorageRef.Name)
 		}
 		delegated.Labels = mergeLabels(delegated.Labels, map[string]string{
-			"app.kubernetes.io/managed-by":            "everest",
+			"app.kubernetes.io/managed-by":            "openeverest",
 			"app.kubernetes.io/instance":              manifest.CatalogInstance,
 			"ducklake.openeverest.io/source-instance": manifest.SourceInstance,
 		})
@@ -388,7 +388,7 @@ func (p *Provider) SyncRestore(
 	}
 	_, err = controllerutil.CreateOrUpdate(c.Context(), c.Client(), recovered, func() error {
 		recovered.Labels = mergeLabels(recovered.Labels, map[string]string{
-			"app.kubernetes.io/managed-by": "everest",
+			"app.kubernetes.io/managed-by": "openeverest",
 			"app.kubernetes.io/instance":   c.Name(),
 			recoveryRestoreLabel:           restore.Name,
 		})
