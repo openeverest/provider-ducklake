@@ -15,9 +15,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
-	backupv1alpha1 "github.com/openeverest/openeverest/api/v2/backup/v1alpha1"
-	commonv1alpha1 "github.com/openeverest/openeverest/api/v2/common/v1alpha1"
-	corev1alpha1 "github.com/openeverest/openeverest/api/v2/core/v1alpha1"
+	backupv1 "github.com/openeverest/openeverest/api/v2/backup/v1"
+	commonv1 "github.com/openeverest/openeverest/api/v2/common/v1"
+	oecorev1 "github.com/openeverest/openeverest/api/v2/core/v1"
 	"github.com/openeverest/openeverest/backupstorageclasses/v2"
 	s3class "github.com/openeverest/openeverest/backupstorageclasses/v2/s3"
 	"github.com/openeverest/openeverest/provider-runtime/v2/controller"
@@ -164,7 +164,7 @@ func TestEnsureCatalogResourcesGrantsOnlyRolePassword(t *testing.T) {
 	for _, add := range []func(*runtime.Scheme) error{
 		corev1.AddToScheme,
 		rbacv1.AddToScheme,
-		corev1alpha1.AddToScheme,
+		oecorev1.AddToScheme,
 		cnpgv1.AddToScheme,
 	} {
 		if err := add(scheme); err != nil {
@@ -179,9 +179,9 @@ func TestEnsureCatalogResourcesGrantsOnlyRolePassword(t *testing.T) {
 		},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).Build()
-	instance := &corev1alpha1.Instance{
+	instance := &oecorev1.Instance{
 		TypeMeta: metav1.TypeMeta{
-			APIVersion: corev1alpha1.GroupVersion.String(),
+			APIVersion: oecorev1.GroupVersion.String(),
 			Kind:       "Instance",
 		},
 		ObjectMeta: metav1.ObjectMeta{
@@ -283,7 +283,7 @@ func TestConnectionDetailsMatchesPluginEnvelope(t *testing.T) {
 		},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()
-	ctx := controller.NewContext(t.Context(), cl, &corev1alpha1.Instance{
+	ctx := controller.NewContext(t.Context(), cl, &oecorev1.Instance{
 		ObjectMeta: metav1.ObjectMeta{Name: "analytics", Namespace: "team-a"},
 	}, "ducklake")
 
@@ -330,7 +330,7 @@ func TestConnectionDetailsRejectsIncompleteContract(t *testing.T) {
 		Data: map[string][]byte{"contractVersion": []byte(connectionContractVersion)},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()
-	ctx := controller.NewContext(t.Context(), cl, &corev1alpha1.Instance{
+	ctx := controller.NewContext(t.Context(), cl, &oecorev1.Instance{
 		ObjectMeta: metav1.ObjectMeta{Name: "analytics", Namespace: "team-a"},
 	}, "ducklake")
 
@@ -837,10 +837,10 @@ func TestReferenceIndexMapsOnlyAffectedInstances(t *testing.T) {
 	assertRequests(p.enqueueReferencedCluster(t.Context(), &cnpgv1.Cluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "catalog-a", Namespace: "team-a"},
 	}), "analytics")
-	assertRequests(p.enqueueReferencedCatalogInstance(t.Context(), &corev1alpha1.Instance{
+	assertRequests(p.enqueueReferencedCatalogInstance(t.Context(), &oecorev1.Instance{
 		ObjectMeta: metav1.ObjectMeta{Name: "catalog-a", Namespace: "team-a"},
 	}), "analytics")
-	assertRequests(p.enqueueReferencedStorage(t.Context(), &backupv1alpha1.BackupStorage{
+	assertRequests(p.enqueueReferencedStorage(t.Context(), &backupv1.BackupStorage{
 		ObjectMeta: metav1.ObjectMeta{Name: "lake-b", Namespace: "team-a"},
 	}), "warehouse")
 	assertRequests(p.enqueueReferencedSecret(t.Context(), &corev1.Secret{
@@ -849,13 +849,13 @@ func TestReferenceIndexMapsOnlyAffectedInstances(t *testing.T) {
 	assertRequests(p.enqueueReferencedSecret(t.Context(), &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "lake-a-ca", Namespace: "team-a"},
 	}), "analytics")
-	assertRequests(p.enqueueReferencedStorage(t.Context(), &backupv1alpha1.BackupStorage{
+	assertRequests(p.enqueueReferencedStorage(t.Context(), &backupv1.BackupStorage{
 		ObjectMeta: metav1.ObjectMeta{Name: "unrelated", Namespace: "team-a"},
 	}))
-	assertRequests(p.enqueueRestoreTarget(t.Context(), &backupv1alpha1.Restore{
+	assertRequests(p.enqueueRestoreTarget(t.Context(), &backupv1.Restore{
 		ObjectMeta: metav1.ObjectMeta{Name: "analytics-restore", Namespace: "team-a"},
-		Spec: backupv1alpha1.RestoreSpec{
-			InstanceRef: commonv1alpha1.ObjectRef{Name: "analytics"},
+		Spec: backupv1.RestoreSpec{
+			InstanceRef: commonv1.ObjectRef{Name: "analytics"},
 		},
 	}), "analytics")
 
@@ -867,9 +867,9 @@ func TestReferenceIndexMapsOnlyAffectedInstances(t *testing.T) {
 
 type controllerRequest = reconcile.Request
 
-func instanceWithParameters(raw string) *corev1alpha1.Instance {
-	return &corev1alpha1.Instance{
-		Spec: corev1alpha1.InstanceSpec{
+func instanceWithParameters(raw string) *oecorev1.Instance {
+	return &oecorev1.Instance{
+		Spec: oecorev1.InstanceSpec{
 			Parameters: &runtime.RawExtension{Raw: []byte(raw)},
 		},
 	}

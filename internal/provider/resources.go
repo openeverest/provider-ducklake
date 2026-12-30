@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
-	corev1alpha1 "github.com/openeverest/openeverest/api/v2/core/v1alpha1"
+	oecorev1 "github.com/openeverest/openeverest/api/v2/core/v1"
 	"github.com/openeverest/openeverest/backupstorageclasses/v2"
 	"github.com/openeverest/openeverest/provider-runtime/v2/controller"
 	batchv1 "k8s.io/api/batch/v1"
@@ -282,7 +282,7 @@ func duckdbEndpoint(endpoint backupstorageclasses.Endpoint) string {
 
 func resolveDesiredForInstance(
 	c *controller.Context,
-	instance *corev1alpha1.Instance,
+	instance *oecorev1.Instance,
 ) (*desiredLake, error) {
 	return resolveDesired(controller.NewContext(
 		c.Context(), c.Client(), instance, common.ProviderName))

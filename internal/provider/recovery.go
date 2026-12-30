@@ -5,7 +5,7 @@ import (
 	"sort"
 	"time"
 
-	corev1alpha1 "github.com/openeverest/openeverest/api/v2/core/v1alpha1"
+	oecorev1 "github.com/openeverest/openeverest/api/v2/core/v1"
 	"github.com/openeverest/openeverest/provider-runtime/v2/controller"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,7 +29,7 @@ func recoveryDetails(
 		return buildRecoveryDetails(desired, nil), nil
 	}
 
-	catalog := &corev1alpha1.Instance{}
+	catalog := &oecorev1.Instance{}
 	err := c.Get(catalog, desired.parameters.Catalog.InstanceRef)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
@@ -43,7 +43,7 @@ func recoveryDetails(
 
 func buildRecoveryDetails(
 	desired *desiredLake,
-	catalog *corev1alpha1.Instance,
+	catalog *oecorev1.Instance,
 ) map[string]string {
 	details := map[string]string{
 		"recoveryContractVersion": recoveryContractVersionV1,
@@ -97,7 +97,7 @@ type recoveryWindow struct {
 	latest   time.Time
 }
 
-func catalogRecoveryWindow(catalog *corev1alpha1.Instance) (recoveryWindow, bool) {
+func catalogRecoveryWindow(catalog *oecorev1.Instance) (recoveryWindow, bool) {
 	if catalog.Status.Backup == nil {
 		return recoveryWindow{}, false
 	}
@@ -105,7 +105,7 @@ func catalogRecoveryWindow(catalog *corev1alpha1.Instance) (recoveryWindow, bool
 	for _, storage := range catalog.Status.Backup.Storages {
 		pitr := storage.PITR
 		if pitr == nil ||
-			pitr.State != corev1alpha1.PITRStateAvailable ||
+			pitr.State != oecorev1.PITRStateAvailable ||
 			!validRecoveryTime(pitr.EarliestRestorableTime) ||
 			!validRecoveryTime(pitr.LatestRestorableTime) {
 			continue
