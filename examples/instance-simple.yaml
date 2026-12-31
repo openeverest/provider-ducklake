@@ -1,7 +1,7 @@
 # One durable lakehouse backed by an existing PostgreSQL Instance and
 # S3-compatible BackupStorage. Query workers are intentionally not part of this
 # resource.
-apiVersion: core.openeverest.io/v1alpha1
+apiVersion: core.openeverest.io/v1
 kind: Instance
 metadata:
   name: analytics

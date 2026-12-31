@@ -10,8 +10,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
-	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
-	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
+	backupv1 "github.com/openeverest/openeverest/api/v2/backup/v1"
+	"github.com/openeverest/openeverest/provider-runtime/v2/controller"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -270,7 +270,7 @@ func (p *Provider) ValidateReferences(c *controller.Context) (field.ErrorList, e
 				"referenced BackupStorage is deleting"),
 		}, nil
 	}
-	if condition := meta.FindStatusCondition(storage.Status.Conditions, backupv1alpha1.BackupStorageConditionAccepted); condition != nil &&
+	if condition := meta.FindStatusCondition(storage.Status.Conditions, backupv1.BackupStorageConditionAccepted); condition != nil &&
 		condition.Status == metav1.ConditionFalse {
 		return field.ErrorList{
 			field.Invalid(field.NewPath("spec", "parameters", "storage", "name"), params.Storage.Name,

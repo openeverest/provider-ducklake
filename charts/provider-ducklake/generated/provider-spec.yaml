@@ -17,6 +17,7 @@ spec:
             storage references are Instance parameters because plugins consume them too.
           type: object
       type: ducklake
+  defaultTopology: default
   defaultVersion: 1.0.0
   parametersSchema:
     openAPIV3Schema:

@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
-	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
+	oecorev1 "github.com/openeverest/openeverest/api/v2/core/v1"
+	"github.com/openeverest/openeverest/provider-runtime/v2/controller"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -18,14 +18,14 @@ func TestBuildRecoveryDetails(t *testing.T) {
 
 	earliest := metav1.NewTime(time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC))
 	latest := metav1.NewTime(time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC))
-	catalog := &corev1alpha1.Instance{
-		Status: corev1alpha1.InstanceStatus{
-			Backup: &corev1alpha1.InstanceBackupStatus{
-				Storages: []corev1alpha1.InstanceBackupStorageStatus{
+	catalog := &oecorev1.Instance{
+		Status: oecorev1.InstanceStatus{
+			Backup: &oecorev1.InstanceBackupStatus{
+				Storages: []oecorev1.InstanceBackupStorageStatus{
 					{
 						Name: "catalog-s3",
-						PITR: &corev1alpha1.InstanceBackupStoragePITRStatus{
-							State:                  corev1alpha1.PITRStateAvailable,
+						PITR: &oecorev1.InstanceBackupStoragePITRStatus{
+							State:                  oecorev1.PITRStateAvailable,
 							EarliestRestorableTime: &earliest,
 							LatestRestorableTime:   &latest,
 						},
@@ -70,7 +70,7 @@ func TestBuildRecoveryDetails(t *testing.T) {
 	t.Run("missing catalog PITR is unavailable", func(t *testing.T) {
 		desired := recoveryTestDesired(storageSupportMatrix[backendSeaweedFS])
 		catalogWithoutPITR := catalog.DeepCopy()
-		catalogWithoutPITR.Status.Backup.Storages[0].PITR.State = corev1alpha1.PITRStateUnavailable
+		catalogWithoutPITR.Status.Backup.Storages[0].PITR.State = oecorev1.PITRStateUnavailable
 
 		details := buildRecoveryDetails(desired, catalogWithoutPITR)
 		assertRecoveryDetail(t, details, "recoveryState", "unavailable")
@@ -84,22 +84,22 @@ func TestCatalogRecoveryWindowSelectsOldestContiguousWindow(t *testing.T) {
 	early := metav1.NewTime(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
 	later := metav1.NewTime(time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
 	latest := metav1.NewTime(time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC))
-	catalog := &corev1alpha1.Instance{
-		Status: corev1alpha1.InstanceStatus{
-			Backup: &corev1alpha1.InstanceBackupStatus{
-				Storages: []corev1alpha1.InstanceBackupStorageStatus{
+	catalog := &oecorev1.Instance{
+		Status: oecorev1.InstanceStatus{
+			Backup: &oecorev1.InstanceBackupStatus{
+				Storages: []oecorev1.InstanceBackupStorageStatus{
 					{
 						Name: "recent",
-						PITR: &corev1alpha1.InstanceBackupStoragePITRStatus{
-							State:                  corev1alpha1.PITRStateAvailable,
+						PITR: &oecorev1.InstanceBackupStoragePITRStatus{
+							State:                  oecorev1.PITRStateAvailable,
 							EarliestRestorableTime: &later,
 							LatestRestorableTime:   &latest,
 						},
 					},
 					{
 						Name: "oldest",
-						PITR: &corev1alpha1.InstanceBackupStoragePITRStatus{
-							State:                  corev1alpha1.PITRStateAvailable,
+						PITR: &oecorev1.InstanceBackupStoragePITRStatus{
+							State:                  oecorev1.PITRStateAvailable,
 							EarliestRestorableTime: &early,
 							LatestRestorableTime:   &latest,
 						},
@@ -126,14 +126,14 @@ func TestRecoveryDetailsReadsReferencedCatalogInstance(t *testing.T) {
 	current := instanceWithParameters(`{"catalog":{"instanceRef":"postgres"},"storage":{"name":"lake"}}`)
 	current.Name = "lakehouse"
 	current.Namespace = "data"
-	catalog := &corev1alpha1.Instance{
+	catalog := &oecorev1.Instance{
 		ObjectMeta: metav1.ObjectMeta{Name: "postgres", Namespace: "data"},
-		Status: corev1alpha1.InstanceStatus{
-			Backup: &corev1alpha1.InstanceBackupStatus{
-				Storages: []corev1alpha1.InstanceBackupStorageStatus{{
+		Status: oecorev1.InstanceStatus{
+			Backup: &oecorev1.InstanceBackupStatus{
+				Storages: []oecorev1.InstanceBackupStorageStatus{{
 					Name: "catalog-s3",
-					PITR: &corev1alpha1.InstanceBackupStoragePITRStatus{
-						State:                  corev1alpha1.PITRStateAvailable,
+					PITR: &oecorev1.InstanceBackupStoragePITRStatus{
+						State:                  oecorev1.PITRStateAvailable,
 						EarliestRestorableTime: &earliest,
 						LatestRestorableTime:   &latest,
 					},
@@ -142,7 +142,7 @@ func TestRecoveryDetailsReadsReferencedCatalogInstance(t *testing.T) {
 		},
 	}
 	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+	if err := oecorev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
 	ctx := controller.NewContext(

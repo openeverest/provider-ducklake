@@ -227,8 +227,8 @@ load-openeverest-controller-image: ## Import the OpenEverest controller image in
 
 .PHONY: install-crds
 install-crds: ## Install OpenEverest CRDs (and your operator's CRDs) into the cluster.
-	go mod download github.com/openeverest/openeverest/v2
-	kubectl apply --server-side -f "$(shell go list -m -f '{{.Dir}}' github.com/openeverest/openeverest/v2)/config/crd/bases"
+	go mod download github.com/openeverest/openeverest/api/v2
+	kubectl apply --server-side -k "$(shell go list -m -f '{{.Dir}}' github.com/openeverest/openeverest/api/v2)/crds"
 	kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v$(CNPG_VERSION)/config/crd/bases/postgresql.cnpg.io_clusters.yaml
 	kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v$(CNPG_VERSION)/config/crd/bases/postgresql.cnpg.io_databaseroles.yaml
 	kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v$(CNPG_VERSION)/config/crd/bases/postgresql.cnpg.io_databases.yaml

@@ -183,7 +183,7 @@ spec:
       port: 9000
       targetPort: s3
 ---
-apiVersion: backup.openeverest.io/v1alpha1
+apiVersion: backup.openeverest.io/v1
 kind: BackupStorage
 metadata:
   name: minio-s3

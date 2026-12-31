@@ -14,8 +14,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
-	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
+	oecorev1 "github.com/openeverest/openeverest/api/v2/core/v1"
+	"github.com/openeverest/openeverest/provider-runtime/v2/controller"
 	"github.com/openeverest/provider-ducklake/definition"
 )
 
@@ -122,7 +122,7 @@ func TestInventoryStatusPublishesBoundedStaleReport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	instance := &corev1alpha1.Instance{
+	instance := &oecorev1.Instance{
 		ObjectMeta: metav1.ObjectMeta{Name: "analytics", Namespace: "team-a"},
 	}
 	ctx := controller.NewContext(
@@ -235,7 +235,7 @@ func TestLatestInventoryObservationFindsReportBeyondInitialResults(t *testing.T)
 			WithScheme(scheme).
 			WithRuntimeObjects(objects...).
 			Build()},
-		&corev1alpha1.Instance{ObjectMeta: metav1.ObjectMeta{
+		&oecorev1.Instance{ObjectMeta: metav1.ObjectMeta{
 			Name: desired.instanceName, Namespace: latest.Namespace,
 		}},
 		"ducklake",
@@ -329,7 +329,7 @@ func TestCompatibleMaintenanceReportLooksBeyondInitialResults(t *testing.T) {
 			WithScheme(scheme).
 			WithRuntimeObjects(objects...).
 			Build()},
-		&corev1alpha1.Instance{ObjectMeta: metav1.ObjectMeta{
+		&oecorev1.Instance{ObjectMeta: metav1.ObjectMeta{
 			Name: desired.instanceName, Namespace: compatible.Namespace,
 		}},
 		"ducklake",
@@ -641,7 +641,7 @@ func inventoryDetailsForTest(
 	ctx := controller.NewContext(
 		t.Context(),
 		fake.NewClientBuilder().WithScheme(scheme).WithObjects(job, pod).Build(),
-		&corev1alpha1.Instance{ObjectMeta: metav1.ObjectMeta{
+		&oecorev1.Instance{ObjectMeta: metav1.ObjectMeta{
 			Name: desired.instanceName, Namespace: job.Namespace,
 		}},
 		"ducklake",
@@ -664,11 +664,11 @@ func TestMaintenanceSafetyRequiresRecoveryAndVerifiedCapabilities(t *testing.T) 
 		storageBackend:  storageSupportMatrix[backendOther],
 		credentialClass: storageCredentialMaintenance,
 	}
-	instance := &corev1alpha1.Instance{
+	instance := &oecorev1.Instance{
 		ObjectMeta: metav1.ObjectMeta{Name: "analytics", Namespace: "team-a"},
 	}
 	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+	if err := oecorev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
 	ctx := controller.NewContext(

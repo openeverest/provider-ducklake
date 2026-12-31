@@ -49,7 +49,7 @@ spec:
             name: ducklake-catalog
             for: {condition: {name: Available}}
         - wait:
-            apiVersion: backup.openeverest.io/v1alpha1
+            apiVersion: backup.openeverest.io/v1
             kind: BackupStorage
             name: minio-s3
             for:

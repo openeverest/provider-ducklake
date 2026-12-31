@@ -10,4 +10,7 @@ components:
         type: ducklake
         parametersSchema: DucklakeParameters
 name: ducklake
+# The topology an Instance without spec.topology.type runs as, and the one
+# everestctl and the UI pre-select. The provider has only this one.
+defaultTopology: default
 parametersSchema: Parameters

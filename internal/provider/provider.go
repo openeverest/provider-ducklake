@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
-	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
+	backupv1 "github.com/openeverest/openeverest/api/v2/backup/v1"
+	oecorev1 "github.com/openeverest/openeverest/api/v2/core/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -18,7 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
-	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
+	"github.com/openeverest/openeverest/provider-runtime/v2/controller"
 
 	"github.com/openeverest/provider-ducklake/definition/backupclasses"
 	"github.com/openeverest/provider-ducklake/internal/common"
@@ -43,8 +43,8 @@ func New() *Provider {
 			batchv1.AddToScheme,
 			rbacv1.AddToScheme,
 			cnpgv1.AddToScheme,
-			backupv1alpha1.AddToScheme,
-			corev1alpha1.AddToScheme,
+			backupv1.AddToScheme,
+			oecorev1.AddToScheme,
 		},
 		WatchConfigs: []controller.WatchConfig{
 			controller.WatchOwned(&cnpgv1.DatabaseRole{}),
@@ -63,11 +63,11 @@ func New() *Provider {
 				handler.EnqueueRequestsFromMapFunc(p.enqueueReferencedCluster),
 			),
 			controller.WatchExternal(
-				&backupv1alpha1.BackupStorage{},
+				&backupv1.BackupStorage{},
 				handler.EnqueueRequestsFromMapFunc(p.enqueueReferencedStorage),
 			),
 			controller.WatchExternal(
-				&backupv1alpha1.Restore{},
+				&backupv1.Restore{},
 				handler.EnqueueRequestsFromMapFunc(p.enqueueRestoreTarget),
 			),
 			controller.WatchExternal(
@@ -75,7 +75,7 @@ func New() *Provider {
 				handler.EnqueueRequestsFromMapFunc(p.enqueueReferencedSecret),
 			),
 			controller.WatchExternal(
-				&corev1alpha1.Instance{},
+				&oecorev1.Instance{},
 				handler.EnqueueRequestsFromMapFunc(p.enqueueReferencedCatalogInstance),
 			),
 		},
@@ -226,7 +226,7 @@ func (p *Provider) enqueueReferencedStorage(_ context.Context, obj client.Object
 }
 
 func (p *Provider) enqueueRestoreTarget(_ context.Context, obj client.Object) []reconcile.Request {
-	restore, ok := obj.(*backupv1alpha1.Restore)
+	restore, ok := obj.(*backupv1.Restore)
 	if !ok || restore.Spec.InstanceRef.Name == "" {
 		return nil
 	}

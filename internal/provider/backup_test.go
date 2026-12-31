@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"testing"
 
-	backupv1alpha1 "github.com/openeverest/openeverest/v2/api/backup/v1alpha1"
-	commonv1alpha1 "github.com/openeverest/openeverest/v2/api/common/v1alpha1"
-	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
-	"github.com/openeverest/openeverest/v2/provider-runtime/controller"
+	backupv1 "github.com/openeverest/openeverest/api/v2/backup/v1"
+	commonv1 "github.com/openeverest/openeverest/api/v2/common/v1"
+	oecorev1 "github.com/openeverest/openeverest/api/v2/core/v1"
+	"github.com/openeverest/openeverest/provider-runtime/v2/controller"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -22,17 +22,17 @@ func TestEnsureDelegatedBackup(t *testing.T) {
 	t.Parallel()
 
 	scheme := recoveryTestScheme(t)
-	parent := &backupv1alpha1.Backup{
+	parent := &backupv1.Backup{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "lake-backup",
 			Namespace: "team-a",
 			UID:       types.UID("backup-uid"),
 		},
-		Spec: backupv1alpha1.BackupSpec{
-			StorageRef: commonv1alpha1.ObjectRef{Name: "catalog-s3"},
+		Spec: backupv1.BackupSpec{
+			StorageRef: commonv1.ObjectRef{Name: "catalog-s3"},
 		},
 	}
-	lake := &corev1alpha1.Instance{
+	lake := &oecorev1.Instance{
 		ObjectMeta: metav1.ObjectMeta{Name: "lake", Namespace: "team-a"},
 	}
 	client := fake.NewClientBuilder().
@@ -71,8 +71,7 @@ func TestProviderShipsRecoveryBackupClass(t *testing.T) {
 	}
 	class := classes[0]
 	if class.Name != "ducklake" ||
-		class.Spec.ProviderManaged == nil ||
-		!class.Spec.ProviderManaged.SupportsPITR {
+		!class.Spec.SupportsPITR() {
 		t.Fatalf("shipped BackupClass = %+v", class)
 	}
 }
@@ -80,25 +79,25 @@ func TestProviderShipsRecoveryBackupClass(t *testing.T) {
 func TestCleanupBackupRetainsDelegatedBackupAndManifest(t *testing.T) {
 	t.Parallel()
 
-	owner := &backupv1alpha1.Backup{
+	owner := &backupv1.Backup{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "lake-backup",
 			Namespace: "team-a",
 			UID:       types.UID("backup-uid"),
 		},
-		Spec: backupv1alpha1.BackupSpec{
-			DeletionPolicy: backupv1alpha1.BackupDeletionPolicyRetain,
+		Spec: backupv1.BackupSpec{
+			DeletionPolicy: backupv1.BackupDeletionPolicyRetain,
 		},
 	}
 	isController := true
 	ref := metav1.OwnerReference{
-		APIVersion: backupv1alpha1.GroupVersion.String(),
+		APIVersion: backupv1.GroupVersion.String(),
 		Kind:       "Backup",
 		Name:       owner.Name,
 		UID:        owner.UID,
 		Controller: &isController,
 	}
-	delegated := &backupv1alpha1.Backup{
+	delegated := &backupv1.Backup{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            delegatedBackupName(owner.Name),
 			Namespace:       owner.Namespace,
@@ -117,7 +116,7 @@ func TestCleanupBackupRetainsDelegatedBackupAndManifest(t *testing.T) {
 		WithObjects(delegated, manifest).
 		Build()
 	ctx := controller.NewContext(
-		t.Context(), client, &corev1alpha1.Instance{
+		t.Context(), client, &oecorev1.Instance{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: "lake", Namespace: owner.Namespace,
 			},
@@ -130,7 +129,7 @@ func TestCleanupBackupRetainsDelegatedBackupAndManifest(t *testing.T) {
 	if !done {
 		t.Fatal("retained cleanup did not finish")
 	}
-	retainedBackup := &backupv1alpha1.Backup{}
+	retainedBackup := &backupv1.Backup{}
 	if err := client.Get(t.Context(), types.NamespacedName{
 		Name: delegated.Name, Namespace: delegated.Namespace,
 	}, retainedBackup); err != nil {
@@ -138,7 +137,7 @@ func TestCleanupBackupRetainsDelegatedBackupAndManifest(t *testing.T) {
 	}
 	if len(retainedBackup.OwnerReferences) != 0 ||
 		retainedBackup.Spec.DeletionPolicy !=
-			backupv1alpha1.BackupDeletionPolicyRetain {
+			backupv1.BackupDeletionPolicyRetain {
 		t.Fatalf("retained delegated Backup = %+v", retainedBackup)
 	}
 	retainedManifest := &corev1.Secret{}
@@ -156,35 +155,35 @@ func TestSyncRestoreCreatesRecoveredCatalogInstance(t *testing.T) {
 	t.Parallel()
 
 	scheme := recoveryTestScheme(t)
-	target := &corev1alpha1.Instance{
+	target := &oecorev1.Instance{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "restored-lake",
 			Namespace: "team-a",
 			UID:       types.UID("lake-uid"),
 		},
-		Spec: corev1alpha1.InstanceSpec{
-			DataSource: &backupv1alpha1.DataSource{
-				Type: backupv1alpha1.DataSourceTypeBackup,
-				Backup: &backupv1alpha1.DataSourceBackup{
-					BackupRef: commonv1alpha1.ObjectRef{Name: "lake-backup"},
+		Spec: oecorev1.InstanceSpec{
+			DataSource: &backupv1.DataSource{
+				Type: backupv1.DataSourceTypeBackup,
+				Backup: &backupv1.DataSourceBackup{
+					BackupRef: commonv1.ObjectRef{Name: "lake-backup"},
 				},
 			},
 		},
 	}
-	sourceBackup := &backupv1alpha1.Backup{
+	sourceBackup := &backupv1.Backup{
 		ObjectMeta: metav1.ObjectMeta{Name: "lake-backup", Namespace: "team-a"},
-		Spec: backupv1alpha1.BackupSpec{
-			Origin: backupv1alpha1.BackupOrigin{
-				Type: backupv1alpha1.BackupOriginTypeInstance,
-				InstanceRef: &commonv1alpha1.ObjectRef{
+		Spec: backupv1.BackupSpec{
+			Origin: backupv1.BackupOrigin{
+				Type: backupv1.BackupOriginTypeInstance,
+				InstanceRef: &commonv1.ObjectRef{
 					Name: "source-lake",
 				},
 			},
 		},
-		Status: backupv1alpha1.BackupStatus{
-			State: backupv1alpha1.BackupStateSucceeded,
-			OperatorBackupRef: &commonv1alpha1.TypedObjectRef{
-				Group: backupv1alpha1.GroupVersion.Group,
+		Status: backupv1.BackupStatus{
+			State: backupv1.BackupStateSucceeded,
+			OperatorBackupRef: &commonv1.TypedObjectRef{
+				Group: backupv1.GroupVersion.Group,
 				Kind:  "Backup",
 				Name:  "lake-backup-catalog-backup",
 			},
@@ -207,13 +206,13 @@ func TestSyncRestoreCreatesRecoveredCatalogInstance(t *testing.T) {
 		},
 		Data: map[string][]byte{recoveryManifestSecretKey: raw},
 	}
-	restore := &backupv1alpha1.Restore{
+	restore := &backupv1.Restore{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      target.Name + controller.DataSourceRestoreNameSuffix,
 			Namespace: target.Namespace,
 		},
-		Spec: backupv1alpha1.RestoreSpec{
-			InstanceRef: commonv1alpha1.ObjectRef{Name: target.Name},
+		Spec: backupv1.RestoreSpec{
+			InstanceRef: commonv1.ObjectRef{Name: target.Name},
 			DataSource:  *target.Spec.DataSource,
 		},
 	}
@@ -227,11 +226,11 @@ func TestSyncRestoreCreatesRecoveredCatalogInstance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if exec.State != backupv1alpha1.RestoreStateRunning {
+	if exec.State != backupv1.RestoreStateRunning {
 		t.Fatalf("restore state = %q, want Running", exec.State)
 	}
 
-	recovered := &corev1alpha1.Instance{}
+	recovered := &oecorev1.Instance{}
 	if err := client.Get(t.Context(), types.NamespacedName{
 		Namespace: target.Namespace,
 		Name:      recoveryCatalogInstanceName(target.Name),
@@ -286,18 +285,18 @@ func TestSyncRestoreRejectsInPlaceRestore(t *testing.T) {
 	ctx := controller.NewContext(
 		t.Context(),
 		fake.NewClientBuilder().WithScheme(recoveryTestScheme(t)).Build(),
-		&corev1alpha1.Instance{ObjectMeta: metav1.ObjectMeta{
+		&oecorev1.Instance{ObjectMeta: metav1.ObjectMeta{
 			Name: "lake", Namespace: "team-a",
 		}},
 		"ducklake",
 	)
-	exec, err := (&Provider{}).SyncRestore(ctx, &backupv1alpha1.Restore{
+	exec, err := (&Provider{}).SyncRestore(ctx, &backupv1.Restore{
 		ObjectMeta: metav1.ObjectMeta{Name: "manual-restore", Namespace: "team-a"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if exec.State != backupv1alpha1.RestoreStateFailed {
+	if exec.State != backupv1.RestoreStateFailed {
 		t.Fatalf("restore state = %q, want Failed", exec.State)
 	}
 }
@@ -306,15 +305,15 @@ func TestSyncRestoreRejectsUnverifiedObjectRecovery(t *testing.T) {
 	t.Parallel()
 
 	scheme := recoveryTestScheme(t)
-	target := &corev1alpha1.Instance{
+	target := &oecorev1.Instance{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "restored-lake", Namespace: "team-a",
 		},
-		Spec: corev1alpha1.InstanceSpec{
-			DataSource: &backupv1alpha1.DataSource{
-				Type: backupv1alpha1.DataSourceTypeBackup,
-				Backup: &backupv1alpha1.DataSourceBackup{
-					BackupRef: commonv1alpha1.ObjectRef{Name: "lake-backup"},
+		Spec: oecorev1.InstanceSpec{
+			DataSource: &backupv1.DataSource{
+				Type: backupv1.DataSourceTypeBackup,
+				Backup: &backupv1.DataSourceBackup{
+					BackupRef: commonv1.ObjectRef{Name: "lake-backup"},
 				},
 			},
 		},
@@ -327,10 +326,10 @@ func TestSyncRestoreRejectsUnverifiedObjectRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backup := &backupv1alpha1.Backup{
+	backup := &backupv1.Backup{
 		ObjectMeta: metav1.ObjectMeta{Name: "lake-backup", Namespace: "team-a"},
-		Status: backupv1alpha1.BackupStatus{
-			State: backupv1alpha1.BackupStateSucceeded,
+		Status: backupv1.BackupStatus{
+			State: backupv1.BackupStateSucceeded,
 		},
 	}
 	secret := &corev1.Secret{
@@ -339,13 +338,13 @@ func TestSyncRestoreRejectsUnverifiedObjectRecovery(t *testing.T) {
 		},
 		Data: map[string][]byte{recoveryManifestSecretKey: manifestRaw},
 	}
-	restore := &backupv1alpha1.Restore{
+	restore := &backupv1.Restore{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      target.Name + controller.DataSourceRestoreNameSuffix,
 			Namespace: target.Namespace,
 		},
-		Spec: backupv1alpha1.RestoreSpec{
-			InstanceRef: commonv1alpha1.ObjectRef{Name: target.Name},
+		Spec: backupv1.RestoreSpec{
+			InstanceRef: commonv1.ObjectRef{Name: target.Name},
 			DataSource:  *target.Spec.DataSource,
 		},
 	}
@@ -359,7 +358,7 @@ func TestSyncRestoreRejectsUnverifiedObjectRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if exec.State != backupv1alpha1.RestoreStateFailed {
+	if exec.State != backupv1.RestoreStateFailed {
 		t.Fatalf("restore state = %q, want Failed", exec.State)
 	}
 }
@@ -373,20 +372,20 @@ func TestBackupStorageStatusesMirrorCatalogPITR(t *testing.T) {
 		`{"catalog":{"instanceRef":"postgres"},"storage":{"name":"lake"}}`)
 	source.Name = "lake"
 	source.Namespace = "team-a"
-	source.Spec.Backup = &corev1alpha1.InstanceBackupSpec{
+	source.Spec.Backup = &oecorev1.InstanceBackupSpec{
 		Enabled: true,
-		Storages: []corev1alpha1.InstanceBackupStorage{{
-			StorageRef: commonv1alpha1.ObjectRef{Name: "catalog-s3"},
+		Storages: []oecorev1.InstanceBackupStorage{{
+			StorageRef: commonv1.ObjectRef{Name: "catalog-s3"},
 		}},
 	}
-	catalog := &corev1alpha1.Instance{
+	catalog := &oecorev1.Instance{
 		ObjectMeta: metav1.ObjectMeta{Name: "postgres", Namespace: "team-a"},
-		Status: corev1alpha1.InstanceStatus{
-			Backup: &corev1alpha1.InstanceBackupStatus{
-				Storages: []corev1alpha1.InstanceBackupStorageStatus{{
+		Status: oecorev1.InstanceStatus{
+			Backup: &oecorev1.InstanceBackupStatus{
+				Storages: []oecorev1.InstanceBackupStorageStatus{{
 					Name: "catalog-s3",
-					PITR: &corev1alpha1.InstanceBackupStoragePITRStatus{
-						State:                  corev1alpha1.PITRStateAvailable,
+					PITR: &oecorev1.InstanceBackupStoragePITRStatus{
+						State:                  oecorev1.PITRStateAvailable,
 						EarliestRestorableTime: &earliest,
 						LatestRestorableTime:   &latest,
 					},
@@ -405,7 +404,7 @@ func TestBackupStorageStatusesMirrorCatalogPITR(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(statuses) != 1 || statuses[0].PITR == nil ||
-		statuses[0].PITR.State != corev1alpha1.PITRStateAvailable {
+		statuses[0].PITR.State != oecorev1.PITRStateAvailable {
 		t.Fatalf("backup statuses = %+v", statuses)
 	}
 }
@@ -417,16 +416,16 @@ func TestResolveDesiredUsesRecoveredCatalogIdentity(t *testing.T) {
 		`{"catalog":{"instanceRef":"source-catalog"},"storage":{"name":"lake"}}`)
 	target.Name = "restored-lake"
 	target.Namespace = "team-a"
-	target.Spec.Components = map[string]corev1alpha1.ComponentSpec{
+	target.Spec.Components = map[string]oecorev1.ComponentSpec{
 		"lakehouse": {
 			Image:   "duckdb/duckdb:1.5.6",
 			Version: "1.5.6",
 		},
 	}
-	target.Spec.DataSource = &backupv1alpha1.DataSource{
-		Type: backupv1alpha1.DataSourceTypeBackup,
-		Backup: &backupv1alpha1.DataSourceBackup{
-			BackupRef: commonv1alpha1.ObjectRef{Name: "lake-backup"},
+	target.Spec.DataSource = &backupv1.DataSource{
+		Type: backupv1.DataSourceTypeBackup,
+		Backup: &backupv1.DataSourceBackup{
+			BackupRef: commonv1.ObjectRef{Name: "lake-backup"},
 		},
 	}
 	manifest := recoveryManifestFixture()
@@ -435,7 +434,7 @@ func TestResolveDesiredUsesRecoveredCatalogIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sourceBackup := &backupv1alpha1.Backup{
+	sourceBackup := &backupv1.Backup{
 		ObjectMeta: metav1.ObjectMeta{Name: "lake-backup", Namespace: "team-a"},
 	}
 	manifestSecret := &corev1.Secret{
@@ -445,12 +444,12 @@ func TestResolveDesiredUsesRecoveredCatalogIdentity(t *testing.T) {
 		},
 		Data: map[string][]byte{recoveryManifestSecretKey: manifestRaw},
 	}
-	storage := &backupv1alpha1.BackupStorage{
+	storage := &backupv1.BackupStorage{
 		ObjectMeta: metav1.ObjectMeta{Name: "lake", Namespace: "team-a"},
-		Spec: backupv1alpha1.BackupStorageSpec{
-			BackupStorageClassRef: commonv1alpha1.ObjectRef{Name: "s3"},
-			Location: backupv1alpha1.BackupStorageLocation{
-				ObjectStore: &backupv1alpha1.ObjectStoreLocation{
+		Spec: backupv1.BackupStorageSpec{
+			BackupStorageClassRef: commonv1.ObjectRef{Name: "s3"},
+			Location: backupv1.BackupStorageLocation{
+				ObjectStore: &backupv1.ObjectStoreLocation{
 					Bucket: "lakehouse",
 					Prefix: "integration",
 				},
@@ -458,9 +457,9 @@ func TestResolveDesiredUsesRecoveredCatalogIdentity(t *testing.T) {
 			Parameters: &runtime.RawExtension{Raw: []byte(
 				`{"region":"us-east-1","endpointURL":"https://s3.example.test","forcePathStyle":true,"implementation":"other"}`,
 			)},
-			Authentication: commonv1alpha1.Authentication{
+			Authentication: commonv1.Authentication{
 				Mode: "AccessKey",
-				CredentialsSecretRef: &commonv1alpha1.SecretRef{
+				CredentialsSecretRef: &commonv1.SecretRef{
 					Name: "lake-credentials",
 				},
 			},
@@ -514,28 +513,28 @@ func TestResolveDesiredLoadsCertifiedMinIOTLS(t *testing.T) {
 		`{"catalog":{"cluster":"catalog"},"storage":{"name":"minio","backendVersion":"RELEASE.2025-04-22T22-12-26Z","attestations":{"versioning":true,"deleteMarkers":true,"recovery":true,"lifecycleRulesSafe":true}}}`)
 	instance.Name = "analytics"
 	instance.Namespace = "team-a"
-	instance.Spec.Components = map[string]corev1alpha1.ComponentSpec{
+	instance.Spec.Components = map[string]oecorev1.ComponentSpec{
 		"lakehouse": {Image: "duckdb/duckdb:1.5.6", Version: "1.5.6"},
 	}
-	storage := &backupv1alpha1.BackupStorage{
+	storage := &backupv1.BackupStorage{
 		ObjectMeta: metav1.ObjectMeta{Name: "minio", Namespace: "team-a"},
-		Spec: backupv1alpha1.BackupStorageSpec{
-			BackupStorageClassRef: commonv1alpha1.ObjectRef{Name: "s3"},
-			Location: backupv1alpha1.BackupStorageLocation{
-				ObjectStore: &backupv1alpha1.ObjectStoreLocation{Bucket: "backups"},
+		Spec: backupv1.BackupStorageSpec{
+			BackupStorageClassRef: commonv1.ObjectRef{Name: "s3"},
+			Location: backupv1.BackupStorageLocation{
+				ObjectStore: &backupv1.ObjectStoreLocation{Bucket: "backups"},
 			},
 			Parameters: &runtime.RawExtension{Raw: []byte(
 				`{"region":"us-east-1","endpointURL":"https://minio:9000","forcePathStyle":true,"implementation":"minio"}`,
 			)},
-			Authentication: commonv1alpha1.Authentication{
+			Authentication: commonv1.Authentication{
 				Mode: "AccessKey",
-				CredentialsSecretRef: &commonv1alpha1.SecretRef{
+				CredentialsSecretRef: &commonv1.SecretRef{
 					Name: "minio-credentials",
 				},
 			},
-			TLS: &commonv1alpha1.TLSConfig{
-				CA: &commonv1alpha1.CABundleSource{
-					SecretKeyRef: &commonv1alpha1.SecretKeyRef{
+			TLS: &commonv1.TLSConfig{
+				CA: &commonv1.CABundleSource{
+					SecretKeyRef: &commonv1.SecretKeyRef{
 						Name: "minio-ca",
 						Key:  "ca.crt",
 					},
@@ -587,13 +586,13 @@ func recoveryManifestFixture() *recoveryManifest {
 	return &recoveryManifest{
 		SourceInstance:  "source-lake",
 		CatalogInstance: "postgres",
-		CatalogSpec: corev1alpha1.InstanceSpec{
-			ProviderRef: commonv1alpha1.ObjectRef{Name: "percona-postgresql"},
-			Backup: &corev1alpha1.InstanceBackupSpec{
+		CatalogSpec: oecorev1.InstanceSpec{
+			ProviderRef: commonv1.ObjectRef{Name: "percona-postgresql"},
+			Backup: &oecorev1.InstanceBackupSpec{
 				Enabled:  true,
-				ClassRef: commonv1alpha1.ObjectRef{Name: "postgres-backups"},
-				Storages: []corev1alpha1.InstanceBackupStorage{{
-					StorageRef: commonv1alpha1.ObjectRef{Name: "catalog-s3"},
+				ClassRef: commonv1.ObjectRef{Name: "postgres-backups"},
+				Storages: []oecorev1.InstanceBackupStorage{{
+					StorageRef: commonv1.ObjectRef{Name: "catalog-s3"},
 				}},
 			},
 		},
@@ -615,8 +614,8 @@ func recoveryTestScheme(t *testing.T) *runtime.Scheme {
 	for _, add := range []func(*runtime.Scheme) error{
 		corev1.AddToScheme,
 		cnpgv1.AddToScheme,
-		backupv1alpha1.AddToScheme,
-		corev1alpha1.AddToScheme,
+		backupv1.AddToScheme,
+		oecorev1.AddToScheme,
 	} {
 		if err := add(scheme); err != nil {
 			t.Fatal(err)
